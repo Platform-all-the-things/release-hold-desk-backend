@@ -31,6 +31,12 @@ env:
     value: "http://erp-mock"
   - name: MCP_URL
     value: "http://hold-desk-mcp"
+  # Stages the backend serves; each needs a skill in release-platform-registry.
+  - name: STAGES
+    value: "credit,pricing"
+  # stub = rule-based, llm = LiteLLM route + skill prompts, http = external agent (set AGENT_URL).
+  - name: AGENT_MODE
+    value: "stub"
 
 podSecurityContext:
   runAsUser: 1000

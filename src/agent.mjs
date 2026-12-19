@@ -30,6 +30,7 @@ export function httpAgent(baseUrl, fetchImpl = fetch) {
 export function stubAgent(mcp) {
   return {
     async recommend({ holdId, stage }) {
+      if (stage === "pricing") return pricingRules(await mcp.call("get_order", { orderId: (await mcp.call("get_hold", { holdId })).orderId }));
       if (stage !== "credit") throw new Error(`stage ${stage} is not configured yet`);
       const hold = await mcp.call("get_hold", { holdId });
       const [cust, order] = await Promise.all([
@@ -55,6 +56,18 @@ export function stubAgent(mcp) {
       return { recommendation, rationale, evidence };
     },
   };
+}
+
+// Pricing rule (mirrors skills/pricing in release-platform-registry).
+export function pricingRules(order) {
+  const { discountPct: d, discountLimitPct: l } = order;
+  const evidence = [{ tool: "get_order", summary: `discount ${d}, limit ${l}` }];
+  if (typeof d !== "number" || typeof l !== "number") {
+    return { recommendation: "escalate", rationale: "Order has no discount or limit data, so a pricing manager must decide.", evidence };
+  }
+  if (d <= l) return { recommendation: "release", rationale: `Discount ${d}% is within the approved limit of ${l}%.`, evidence };
+  if (d - l <= 5) return { recommendation: "escalate", rationale: `Discount ${d}% is above the ${l}% limit by ${d - l} points. A pricing manager should decide.`, evidence };
+  return { recommendation: "keep_hold", rationale: `Discount ${d}% is above the ${l}% limit by ${d - l} points.`, evidence };
 }
 
 export function mcpClient(baseUrl, fetchImpl = fetch) {

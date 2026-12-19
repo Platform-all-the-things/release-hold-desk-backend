@@ -31,3 +31,15 @@ Images are built for `linux/amd64` and `linux/arm64`. The chart ships with a pla
 ## Checks
 
 CI runs unit tests, a native amd64 and arm64 image build with a smoke run, the governance Helm render matrix (lint, kubeconform, policy) for every cloud adapter and environment, guard checks, and the org forbidden-terms, secret and licence scans.
+
+## Agent modes
+
+`AGENT_MODE` picks how recommendations are made. All modes return the same `hold-desk-recommendation/v1` shape and a person still approves.
+
+| Mode | What it does |
+|---|---|
+| `stub` (default) | Rule-based credit and pricing rules, reading ERP data through the MCP tool server |
+| `llm` | Sends the stage skill prompt (`SKILL_PROMPTS_DIR/<stage>.md`, from `release-platform-registry`) and the ERP facts to LiteLLM (`LITELLM_URL`, `MODEL_ROUTE`, `LITELLM_API_KEY`). Fails closed: any error becomes an escalate, and a model "release" is downgraded when the stage rules say keep hold |
+| `http` | Calls an external agent at `AGENT_URL` (for example kagent) using `POST /v1/recommend` |
+
+The chart does not install LiteLLM or mount skill prompts yet, so `llm` mode is not deployable from this chart alone.

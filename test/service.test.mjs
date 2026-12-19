@@ -7,7 +7,7 @@ import { fakes } from "./fakes.mjs";
 
 function stack() {
   const f = fakes();
-  return { ...f, service: createService({ agent: stubAgent(f.mcp), erp: f.erp }) };
+  return { ...f, service: createService({ agent: stubAgent(f.mcp), erp: f.erp, stages: ["credit", "pricing"] }) };
 }
 
 test("stub agent recommends per credit rules", async () => {
@@ -62,4 +62,20 @@ test("HTTP API takes approver identity from the gateway header only", async () =
 test("agent contract validation", () => {
   assert.throws(() => validateRecommendation({ recommendation: "auto_release", rationale: "x" }));
   assert.throws(() => validateRecommendation({ recommendation: "release" }));
+});
+
+test("pricing stage rules and missing data", async () => {
+  const { service } = stack();
+  assert.equal((await service.recommend("H-6")).recommendation, "release");
+  assert.equal((await service.recommend("H-7")).recommendation, "escalate");
+  assert.equal((await service.recommend("H-8")).recommendation, "keep_hold");
+  assert.equal((await service.recommend("H-9")).recommendation, "escalate");
+});
+test("lists holds for every enabled stage only", async () => {
+  const f = fakes();
+  const both = createService({ agent: stubAgent(f.mcp), erp: f.erp, stages: ["credit", "pricing"] });
+  const creditOnly = createService({ agent: stubAgent(f.mcp), erp: f.erp, stages: ["credit"] });
+  assert.equal((await both.listHolds()).length, 8);
+  assert.equal((await creditOnly.listHolds()).length, 4);
+  await assert.rejects(creditOnly.recommend("H-6"), /not enabled/);
 });
