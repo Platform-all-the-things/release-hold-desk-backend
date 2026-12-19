@@ -1,0 +1,80 @@
+global:
+  cloud:
+    provider: ""          # set by the adapter file (foundation-cluster adapters/<provider>/values.yaml)
+    region: ""
+    nodeSelector: {}
+    tolerations: []
+  environment: ""         # local | staging | production
+  org:
+    profile: release
+    owner: platform-foundation
+    repo: release-hold-desk-backend
+
+nameOverride: ""
+fullnameOverride: ""
+replicaCount: 1
+
+# Multi-arch (amd64 and arm64) image, pinned by digest. The digest below is a placeholder:
+# the release process stamps the real digest after the image build, and nothing is
+# deployable until then. See README "Releasing".
+image:
+  repository: ghcr.io/platform-all-the-things/release-hold-desk-backend
+  tag: "0.1.0"
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+containerPort: 8080
+args: []
+env:
+  - name: PORT
+    value: "8080"
+  - name: ERP_URL
+    value: "http://erp-mock"
+  - name: MCP_URL
+    value: "http://hold-desk-mcp"
+
+podSecurityContext:
+  runAsUser: 1000
+  fsGroup: 1000
+
+serviceAccount:
+  create: true
+  name: ""
+  automountToken: false
+  cloudIdentity: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  internal: true
+  loadBalancerSourceRanges: []
+
+telemetry:
+  otlpEndpoint: ""
+
+podAnnotations: {}
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+probes:
+  readiness:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 5
+  liveness:
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 20
+
+extraVolumes: []
+extraVolumeMounts: []
+
+test:
+  path: /healthz

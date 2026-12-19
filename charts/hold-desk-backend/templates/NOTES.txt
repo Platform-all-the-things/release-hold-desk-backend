@@ -1,0 +1,2 @@
+hold-desk-backend {{ .Chart.Version }} on {{ .Values.global.cloud.provider }} ({{ .Values.global.environment }}).
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "platform-service.fullname" . }}
