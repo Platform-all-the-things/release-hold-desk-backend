@@ -32,9 +32,9 @@ jobs:
         run: docker build -t candidate:ci .
       - name: Smoke run
         run: |
-          docker run -d --name c -p 8080:8080 candidate:ci
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
-          docker logs c; exit 1
+          docker run -d --name candidate -p 8080:8080 candidate:ci
+          for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
+          docker logs candidate; exit 1
 
   charts:
     uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@main
