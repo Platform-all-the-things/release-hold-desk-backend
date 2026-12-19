@@ -1,0 +1,14 @@
+{{- if .Values.skillPrompts }}
+# Skill prompts for AGENT_MODE=llm, one file per stage (<stage>.md), mounted at /skills.
+# The content comes from release-platform-registry through the deploy repo's sync script.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.skillPromptsConfigMap }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+data:
+  {{- range $stage, $text := .Values.skillPrompts }}
+  {{ $stage }}.md: {{ $text | toJson }}
+  {{- end }}
+{{- end }}
