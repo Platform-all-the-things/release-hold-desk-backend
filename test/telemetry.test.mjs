@@ -60,3 +60,17 @@ test("no endpoint means nothing is sent; export failures never throw", async () 
   const bad = createTelemetry({ env: ENV, fetchImpl: async () => { throw new Error("down"); } });
   await bad.withSpan("x", {}, async () => {}); await bad.flush();
 });
+
+test("personal data never leaves in a span: names, attributes, set attributes and error messages are redacted", async () => {
+  const c = capture(); const t = createTelemetry({ env: ENV, fetchImpl: c.fetchImpl });
+  await assert.rejects(t.withSpan("lookup jane.doe@example.com", { attributes: { who: "jane.doe@example.com", acct: "ACCT-99887766", count: 3 } }, async (s) => {
+    s.setAttribute("phone", "+65 6123 4567");
+    throw new Error("failed for jane.doe@example.com, IBAN DE89370400440532013000");
+  }));
+  await t.flush();
+  const body = JSON.stringify(c.posts[0].body);
+  for (const leaked of ["jane.doe@example.com", "ACCT-99887766", "6123 4567", "DE89370400440532013000"]) assert.ok(!body.includes(leaked), `${leaked} leaked into the exported span`);
+  assert.ok(body.includes("[REDACTED:EMAIL]") && body.includes("[REDACTED:ACCOUNT]") && body.includes("[REDACTED:PHONE]"));
+  const span = c.posts[0].body.resourceSpans[0].scopeSpans[0].spans[0];
+  assert.ok(span.attributes.some((a) => a.key === "count" && (a.value.intValue === "3" || a.value.intValue === 3 || a.value.doubleValue === 3)), "non-string attributes are untouched");
+});

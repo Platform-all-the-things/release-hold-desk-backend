@@ -18,7 +18,7 @@ const RULES = [
     type: "phone",
     placeholder: "[REDACTED:PHONE]",
     // Matches international (+CC ...) and North American/local grouped phone numbers without matching ISO dates.
-    pattern: /(?<!\w)(?:\+\d{1,3}[\s.-]?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)(?!\w)/g,
+    pattern: /(?<!\w)(?:\+\d{1,3}[\s.-]?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}[\s.-]?\d{3,4}(?:[\s.-]?\d{3,4})?|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)(?!\w)/g,
   },
 ];
 

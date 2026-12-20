@@ -5,6 +5,11 @@
 // Contract: foundation-observability docs/telemetry-contract.md. Same file in every Hold Desk service repo.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
+import { redactText } from "./pii.mjs";
+
+// Nothing personal leaves in a span: every string attribute, the span name and error messages pass the same deterministic filter as the audit log.
+const clean = (v) => (typeof v === "string" ? redactText(v).text : v);
+const cleanAttrs = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, clean(v)]));
 
 export const KIND = { INTERNAL: 1, SERVER: 2, CLIENT: 3 };
 const hex = (n) => randomBytes(n).toString("hex");
@@ -55,10 +60,10 @@ export function createTelemetry({ env = process.env, fetchImpl = fetch, flushMs 
     const local = store.getStore();
     const p = local || parent || null;
     const ctx = { traceId: p ? p.traceId : hex(16), spanId: hex(8), agent: attributes["gen_ai.agent.name"] || (p && p.agent) };
-    const span = { traceId: ctx.traceId, spanId: ctx.spanId, parentSpanId: p ? p.spanId : undefined, name, kind, startTimeUnixNano: nano(), attrs: { ...attributes }, status: { code: 0 } };
+    const span = { traceId: ctx.traceId, spanId: ctx.spanId, parentSpanId: p ? p.spanId : undefined, name: clean(name), kind, startTimeUnixNano: nano(), attrs: cleanAttrs(attributes), status: { code: 0 } };
     const handle = {
-      setAttribute: (k, v) => { span.attrs[k] = v; },
-      setError: (message) => { span.status = { code: 2, message: String(message).slice(0, 300) }; },
+      setAttribute: (k, v) => { span.attrs[k] = clean(v); },
+      setError: (message) => { span.status = { code: 2, message: clean(String(message)).slice(0, 300) }; },
     };
     try {
       return await store.run(ctx, () => fn(handle));
@@ -66,7 +71,7 @@ export function createTelemetry({ env = process.env, fetchImpl = fetch, flushMs 
       handle.setError(e.message);
       throw e;
     } finally {
-      enqueue({ traceId: span.traceId, spanId: span.spanId, parentSpanId: span.parentSpanId, name, kind, startTimeUnixNano: span.startTimeUnixNano, endTimeUnixNano: nano(), attributes: otlpAttrs(span.attrs), status: span.status });
+      enqueue({ traceId: span.traceId, spanId: span.spanId, parentSpanId: span.parentSpanId, name: span.name, kind, startTimeUnixNano: span.startTimeUnixNano, endTimeUnixNano: nano(), attributes: otlpAttrs(span.attrs), status: span.status });
     }
   }
 
