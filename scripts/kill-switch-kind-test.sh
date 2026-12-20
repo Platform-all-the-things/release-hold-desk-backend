@@ -19,7 +19,7 @@ die() { echo "FAIL $1"; kubectl -n "$NS" get pods -o wide || true; kubectl -n "$
 # 1. Registry the nodes can reach, on the kind network, addressed as localhost:5001 from the host and from the nodes.
 docker run -d --restart=always -p 127.0.0.1:5001:5000 --network bridge --name kind-registry registry:2 >/dev/null
 docker network connect kind kind-registry
-for node in $(kind get nodes); do
+for node in $(kind get nodes --name "${KIND_CLUSTER:-kill-switch}"); do
   docker exec "$node" mkdir -p /etc/containerd/certs.d/localhost:5001
   printf '[host."http://kind-registry:5000"]\n' | docker exec -i "$node" tee /etc/containerd/certs.d/localhost:5001/hosts.toml >/dev/null
 done
@@ -33,7 +33,7 @@ DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hold
 ok "image built and pushed: $DIGEST"
 
 # The nodes must be able to pull it before the chart is involved.
-node="$(kind get nodes | head -1)"
+node="$(kind get nodes --name "${KIND_CLUSTER:-kill-switch}" | head -1)"
 docker exec "$node" crictl pull "localhost:5001/hold-desk-backend:ci@$DIGEST" >/tmp/crictl.out 2>&1 || { cat /tmp/crictl.out; docker exec "$node" sh -c 'grep -n "config_path\|registry" /etc/containerd/config.toml | head -20; ls -R /etc/containerd/certs.d'; die "node cannot pull from the local registry"; }
 ok "node pulls from the local registry"
 
