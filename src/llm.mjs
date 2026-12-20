@@ -10,6 +10,7 @@ import { validateRecommendation, stubAgent } from "./agent.mjs";
 import { createTelemetry, KIND } from "./telemetry.mjs";
 import { gatherContext } from "./skills.mjs";
 import { correlationHeaders } from "./correlation.mjs";
+import { buildGuardedUserPrompt, validateStrictOutputSchema } from "./prompt_guard.mjs";
 import { redactText, assertNoPii } from "./pii.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
@@ -58,10 +59,12 @@ export function llmAgent({ mcp, llm, skills, rules = stubAgent(mcp) }) {
       let floor;
       try {
         floor = await rules.recommend({ holdId, stage });
-        const userPrompt = redactText(`Hold to review: ${holdId}\nERP data (read through the tool server):\n${JSON.stringify(await gatherContext(skill, mcp, holdId))}`).text;
+        // Guard first (fenced untrusted data), then redact personal data, then refuse if any is left.
+        const { prompt: guarded } = buildGuardedUserPrompt(holdId, await gatherContext(skill, mcp, holdId));
+        const userPrompt = redactText(guarded).text;
         assertNoPii({ system, userPrompt }, "llm prompt");
         const raw = await llm.complete(system, userPrompt);
-        const out = validateRecommendation(parseModelJson(raw));
+        const out = validateRecommendation(validateStrictOutputSchema(parseModelJson(raw)));
         if (out.recommendation === "release" && floor.recommendation === "keep_hold") {
           return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say keep hold. Escalated. Model said: ${out.rationale}`.slice(0, 2000) };
         }

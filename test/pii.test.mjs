@@ -58,7 +58,7 @@ test("llmAgent redacts Hold Desk fixture PII before invoking the LLM", async () 
   const llm = {
     complete: async (system, user) => {
       seen = { system, user };
-      return JSON.stringify({ recommendation: "release", rationale: "within credit limit", evidence: ["H-1"] });
+      return JSON.stringify({ recommendation: "release", rationale: "within credit limit", evidence: [{ tool: "get_hold", summary: "H-1" }] });
     },
   };
 
