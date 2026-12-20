@@ -4,6 +4,7 @@ import { createMetrics } from "./metrics.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
 import { currentCorrelationId } from "./correlation.mjs";
+import { redactValue, assertNoPii } from "./pii.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -16,7 +17,18 @@ export function createService({
 }) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
-  const log = (event, data) => audit.push({ at: now(), event, correlationId: currentCorrelationId() || null, ...data });
+  const log = (event, data) => {
+    const { value: safeData, types } = redactValue(data);
+    const entry = {
+      at: now(),
+      event,
+      correlationId: currentCorrelationId() || null,
+      ...safeData,
+      ...(types.length > 0 ? { piiRedacted: types } : {}),
+    };
+    assertNoPii(entry, "audit log");
+    audit.push(entry);
+  };
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
 
