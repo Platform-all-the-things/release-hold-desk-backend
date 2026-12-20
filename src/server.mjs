@@ -6,8 +6,9 @@ import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
 import { readFileSync } from "node:fs";
 import { createKillSwitch } from "./killswitch.mjs";
+import { callerStore, roleFromGroups } from "./caller.mjs";
 
-export function createServer(service, { switchGroup = "platform-security" } = {}) {
+export function createServer(service, { switchGroup = "platform-security", defaultRole = "" } = {}) {
   return http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
@@ -31,7 +32,7 @@ export function createServer(service, { switchGroup = "platform-security" } = {}
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit() });
-      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await service.recommend(parts[2]));
+      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2])));
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 16384) return send(413, { error: "too large" }); }
         const body = raw ? JSON.parse(raw) : {};
@@ -62,7 +63,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch: createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 }), approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security" });
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch: createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 }), approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }
