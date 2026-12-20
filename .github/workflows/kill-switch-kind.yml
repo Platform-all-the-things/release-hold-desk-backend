@@ -1,0 +1,47 @@
+name: kill-switch-kind
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - charts/**
+      - Dockerfile
+      - scripts/kill-switch-kind-test.sh
+      - .github/workflows/kill-switch-kind.yml
+  push:
+    branches: [main]
+    paths:
+      - src/killswitch*.mjs
+      - charts/**
+      - scripts/kill-switch-kind-test.sh
+
+permissions:
+  contents: read
+
+jobs:
+  kill-switch-two-replicas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Platform-all-the-things/foundation-cluster
+          path: .foundation-cluster
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: kill-switch
+      - name: Two replicas share one kill switch
+        run: scripts/kill-switch-kind-test.sh
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods,rolebinding,cm -A -o wide | head -60 || true
+          kubectl -n hold-desk logs -l app.kubernetes.io/instance=hd --tail=60 --prefix || true
+          kubectl -n hold-desk describe pods | tail -60 || true
