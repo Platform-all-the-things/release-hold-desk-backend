@@ -1,5 +1,6 @@
 import { createTelemetry, KIND } from "./telemetry.mjs";
 import { callerHeaders } from "./caller.mjs";
+import { correlationHeaders } from "./correlation.mjs";
 
 // Agent contract (v1). The backend only depends on this shape, so the real agent
 // (kagent, once the PostgreSQL decision is made) can replace the stub with no backend change.
@@ -20,7 +21,7 @@ export function httpAgent(baseUrl, fetchImpl = fetch) {
   return {
     async recommend({ holdId, stage }) {
       const r = await fetchImpl(`${baseUrl}/v1/recommend`, {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST", headers: { "content-type": "application/json", ...correlationHeaders() },
         body: JSON.stringify({ holdId, stage }), signal: AbortSignal.timeout(60000),
       });
       if (!r.ok) throw new Error(`agent responded ${r.status}`);
@@ -82,7 +83,7 @@ export function mcpClient(baseUrl, fetchImpl = fetch, telemetry = createTelemetr
       attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.agent.name": telemetry.currentAgent() },
     }, async () => {
       const r = await fetchImpl(`${baseUrl}/mcp`, {
-        method: "POST", headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...callerHeaders(), ...(telemetry.currentAgent() ? { "x-agent-name": telemetry.currentAgent() } : {}) },
+        method: "POST", headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...callerHeaders(), ...correlationHeaders(), ...(telemetry.currentAgent() ? { "x-agent-name": telemetry.currentAgent() } : {}) },
         body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method: "tools/call", params: { name, arguments: args } }),
         signal: AbortSignal.timeout(10000),
       });

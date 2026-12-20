@@ -6,10 +6,16 @@ import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
 import { loadSkill } from "./skills.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
+import { correlationStore, correlationId, correlationHeaders } from "./correlation.mjs";
 import { callerStore, roleFromGroups } from "./caller.mjs";
 
 export function createServer(service, { switchGroup = "platform-security", defaultRole = "" } = {}) {
-  return http.createServer(async (req, res) => {
+  return http.createServer((req, res) => {
+    const id = correlationId(req.headers["x-correlation-id"]);
+    res.setHeader("x-correlation-id", id);
+    return correlationStore.run({ id }, () => handle(req, res));
+  });
+  async function handle(req, res) {
     const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
     try {
@@ -31,7 +37,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
         return send(200, service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
-      if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit() });
+      if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2])));
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 16384) return send(413, { error: "too large" }); }
@@ -43,14 +49,14 @@ export function createServer(service, { switchGroup = "platform-security", defau
     } catch (e) {
       return send(e.status || (e instanceof SyntaxError ? 400 : 502), { error: e.message });
     }
-  });
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const env = process.env;
   const stages = (env.STAGES || "credit,pricing").split(",").map((x) => x.trim()).filter(Boolean);
   const telemetry = createTelemetry();
-  const erp = erpClient(env.ERP_URL || "http://erp-mock:8080", fetch, telemetry.traceHeaders);
+  const erp = erpClient(env.ERP_URL || "http://erp-mock:8080", fetch, () => ({ ...telemetry.traceHeaders(), ...correlationHeaders() }));
   const mcp = mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080", fetch, telemetry);
   // AGENT_MODE: stub (rules only, default) | llm (LiteLLM route + skill prompts) | http (external agent at AGENT_URL, e.g. kagent)
   const mode = env.AGENT_URL ? "http" : env.AGENT_MODE || "stub";
