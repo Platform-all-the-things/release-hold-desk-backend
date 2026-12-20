@@ -1,0 +1,16 @@
+apiVersion: v2
+name: hold-desk-backend
+description: Hold Desk backend.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Platform-all-the-things/release-hold-desk-backend
+sources:
+  - https://github.com/Platform-all-the-things/release-hold-desk-backend
+dependencies:
+  - name: platform-service
+    version: 0.1.0
+    repository: file://../platform-service
+annotations:
+  org.profile: release
+  org.owner: platform-foundation

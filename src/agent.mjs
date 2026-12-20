@@ -1,0 +1,74 @@
+// Agent contract (v1). The backend only depends on this shape, so the real agent
+// (kagent, once the PostgreSQL decision is made) can replace the stub with no backend change.
+//
+//   POST {AGENT_URL}/v1/recommend
+//   request:  { "holdId": "H-2001", "stage": "credit" }
+//   response: { "recommendation": "release" | "keep_hold" | "escalate",
+//               "rationale": "text", "evidence": [{ "tool": "get_customer_credit", "summary": "..." }] }
+export const RECOMMENDATIONS = ["release", "keep_hold", "escalate"];
+
+export function validateRecommendation(r) {
+  if (!r || !RECOMMENDATIONS.includes(r.recommendation)) throw new Error("agent returned an invalid recommendation");
+  if (typeof r.rationale !== "string" || !r.rationale) throw new Error("agent returned no rationale");
+  return { recommendation: r.recommendation, rationale: r.rationale.slice(0, 2000), evidence: Array.isArray(r.evidence) ? r.evidence.slice(0, 20) : [] };
+}
+
+export function httpAgent(baseUrl, fetchImpl = fetch) {
+  return {
+    async recommend({ holdId, stage }) {
+      const r = await fetchImpl(`${baseUrl}/v1/recommend`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ holdId, stage }), signal: AbortSignal.timeout(60000),
+      });
+      if (!r.ok) throw new Error(`agent responded ${r.status}`);
+      return validateRecommendation(await r.json());
+    },
+  };
+}
+
+// Rule-based stand-in that reads ERP data through the MCP tool server, so the same tool path is exercised.
+export function stubAgent(mcp) {
+  return {
+    async recommend({ holdId, stage }) {
+      if (stage !== "credit") throw new Error(`stage ${stage} is not configured yet`);
+      const hold = await mcp.call("get_hold", { holdId });
+      const [cust, order] = await Promise.all([
+        mcp.call("get_customer_credit", { customerId: hold.customerId }),
+        mcp.call("get_order", { orderId: hold.orderId }),
+      ]);
+      const projected = cust.openExposure + order.total;
+      const evidence = [
+        { tool: "get_customer_credit", summary: `limit ${cust.creditLimit}, exposure ${cust.openExposure}, tier ${cust.riskTier}, overdue ${cust.overdueAmount}` },
+        { tool: "get_order", summary: `order total ${order.total} ${order.currency}` },
+      ];
+      let recommendation, rationale;
+      if (cust.overdueCount > 0 || cust.riskTier === "D") {
+        recommendation = "keep_hold";
+        rationale = `Customer has ${cust.overdueCount} overdue invoice(s) totalling ${cust.overdueAmount} (risk tier ${cust.riskTier}). Keep the hold until payment is received.`;
+      } else if (projected > cust.creditLimit) {
+        recommendation = "escalate";
+        rationale = `No overdue balance, but projected exposure ${projected} exceeds the credit limit ${cust.creditLimit}. A credit manager should decide.`;
+      } else {
+        recommendation = "release";
+        rationale = `No overdue balance and projected exposure ${projected} is within the credit limit ${cust.creditLimit}.`;
+      }
+      return { recommendation, rationale, evidence };
+    },
+  };
+}
+
+export function mcpClient(baseUrl, fetchImpl = fetch) {
+  let n = 0;
+  return {
+    async call(name, args) {
+      const r = await fetchImpl(`${baseUrl}/mcp`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method: "tools/call", params: { name, arguments: args } }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const j = await r.json();
+      if (j.error || j.result?.isError) throw new Error(`tool ${name} failed: ${j.error?.message || j.result.content?.[0]?.text}`);
+      return j.result.structuredContent;
+    },
+  };
+}

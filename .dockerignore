@@ -1,0 +1,7 @@
+test
+node_modules
+charts
+scripts
+.github
+dist
+*.md
