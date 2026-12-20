@@ -8,6 +8,7 @@
 // and a "release" is downgraded to "escalate" when the deterministic rules for the stage say keep_hold.
 import { validateRecommendation, stubAgent } from "./agent.mjs";
 import { createTelemetry, KIND } from "./telemetry.mjs";
+import { gatherContext } from "./skills.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
 export function parseModelJson(text) {
@@ -43,25 +44,16 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
   };
 }
 
-async function facts(mcp, holdId) {
-  const hold = await mcp.call("get_hold", { holdId });
-  const order = await mcp.call("get_order", { orderId: hold.orderId });
-  const out = { hold, order };
-  if (hold.stage === "credit") {
-    out.customer = await mcp.call("get_customer_credit", { customerId: hold.customerId });
-  }
-  return out;
-}
-
-export function llmAgent({ mcp, llm, prompts, rules = stubAgent(mcp) }) {
+export function llmAgent({ mcp, llm, skills, rules = stubAgent(mcp) }) {
   return {
     async recommend({ holdId, stage }) {
-      const system = prompts[stage];
-      if (!system) throw new Error(`no skill prompt for stage ${stage}`);
+      const skill = skills[stage];
+      if (!skill) throw new Error(`no skill for stage ${stage}`);
+      const system = skill.prompt;
       let floor;
       try {
         floor = await rules.recommend({ holdId, stage });
-        const raw = await llm.complete(system, `Hold to review: ${holdId}\nERP data (read through the tool server):\n${JSON.stringify(await facts(mcp, holdId))}`);
+        const raw = await llm.complete(system, `Hold to review: ${holdId}\nERP data (read through the tool server):\n${JSON.stringify(await gatherContext(skill, mcp, holdId))}`);
         const out = validateRecommendation(parseModelJson(raw));
         if (out.recommendation === "release" && floor.recommendation === "keep_hold") {
           return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say keep hold. Escalated. Model said: ${out.rationale}`.slice(0, 2000) };

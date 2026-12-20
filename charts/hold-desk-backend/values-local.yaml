@@ -1,2 +1,4 @@
 global:
   environment: local
+# Nothing in front of the backend sets the caller's groups locally.
+defaultUserRole: approver

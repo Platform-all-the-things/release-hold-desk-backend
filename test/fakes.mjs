@@ -49,3 +49,13 @@ export function fakes() {
   };
   return { erp, mcp, holds };
 }
+
+// Skills as the registry delivers them (same shape loadSkill returns).
+const ctx = (extra = []) => [
+  { id: "hold", tool: "get_hold", args: { holdId: "$holdId" } },
+  { id: "order", tool: "get_order", args: { orderId: "$hold.orderId" } }, ...extra];
+export const skillSet = {
+  credit: { stage: "credit", prompt: "credit prompt", tools: ["get_hold", "get_order", "get_customer_credit", "add_hold_note"], maxToolCalls: 8,
+    context: ctx([{ id: "customer", tool: "get_customer_credit", args: { customerId: "$hold.customerId" } }]) },
+  pricing: { stage: "pricing", prompt: "pricing prompt", tools: ["get_hold", "get_order", "add_hold_note"], maxToolCalls: 5, context: ctx() },
+};
