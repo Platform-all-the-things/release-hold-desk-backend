@@ -1,3 +1,9 @@
+{{- $ks := .Values.killSwitch.shared -}}
+{{- if and (gt (int .Values.replicaCount) 1) (ne .Values.global.environment "local") (not $ks.enabled) -}}{{- fail "killSwitch.shared.enabled must be true when replicaCount > 1 outside local: a per-pod kill switch would leave the other replicas running" -}}{{- end -}}
+{{- if $ks.enabled -}}
+{{- $_ := set .Values.serviceAccount "automountToken" true -}}
+{{- $_ := set .Values "env" (concat (.Values.env | default list) (list (dict "name" "KILL_SWITCH_CONFIGMAP" "value" $ks.configMap) (dict "name" "POD_NAMESPACE" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.namespace"))) (dict "name" "NODE_EXTRA_CA_CERTS" "value" "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"))) -}}
+{{- end -}}
 {{- if .Values.defaultUserRole -}}
 {{- if not (has .Values.defaultUserRole (list "clerk" "approver" "auditor")) -}}{{- fail "defaultUserRole must be clerk, approver or auditor" -}}{{- end -}}
 {{- if ne .Values.global.environment "local" -}}{{- fail "defaultUserRole is for the local environment only: staging and production must get the caller's role from the gateway" -}}{{- end -}}

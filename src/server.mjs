@@ -6,6 +6,7 @@ import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
 import { loadSkill } from "./skills.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
+import { createSharedKillSwitch, k8sConfigMapStore } from "./killswitch-shared.mjs";
 import { correlationStore, correlationId, correlationHeaders } from "./correlation.mjs";
 import { callerStore, roleFromGroups } from "./caller.mjs";
 
@@ -22,6 +23,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (req.method === "GET" && parts[0] === "healthz") return send(200, { status: "ok" });
       if (req.method === "GET" && parts[0] === "metrics") {
         res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+        service.syncKillSwitchMetric();
         return res.end(service.metrics.render());
       }
       if (parts[0] !== "api") return send(404, { error: "not found" });
@@ -34,7 +36,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
         if (req.method !== "PUT") return send(405, { error: "method not allowed" });
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 4096) return send(413, { error: "too large" }); }
         const b = raw ? JSON.parse(raw) : {};
-        return send(200, service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
+        return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
@@ -69,8 +71,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const skills = Object.fromEntries(stages.map((st) => [st, loadSkill(dir, st)]));
     agent = llmAgent({ mcp, skills, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
+  // KILL_SWITCH_CONFIGMAP set = one switch shared by all replicas, stored in that ConfigMap of POD_NAMESPACE.
+  const killSwitch = env.KILL_SWITCH_CONFIGMAP
+    ? createSharedKillSwitch({ store: k8sConfigMapStore({ name: env.KILL_SWITCH_CONFIGMAP, namespace: env.POD_NAMESPACE || "default" }), initial: env.KILL_SWITCH_TIER || 0, pollMs: Number(env.KILL_SWITCH_POLL_MS || 2000), maxStaleMs: Number(env.KILL_SWITCH_MAX_STALE_MS || 10000) }).start()
+    : createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 });
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch: createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 }), approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

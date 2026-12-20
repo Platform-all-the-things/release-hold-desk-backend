@@ -1,3 +1,6 @@
 global:
   environment: production
 replicaCount: 2
+killSwitch:
+  shared:
+    enabled: true

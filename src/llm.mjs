@@ -11,6 +11,7 @@ import { createTelemetry, KIND } from "./telemetry.mjs";
 import { gatherContext } from "./skills.mjs";
 import { correlationHeaders } from "./correlation.mjs";
 import { buildGuardedUserPrompt, validateStrictOutputSchema } from "./prompt_guard.mjs";
+import { redactText, assertNoPii } from "./pii.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
 export function parseModelJson(text) {
@@ -30,11 +31,14 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
       kind: KIND.CLIENT,
       attributes: { "gen_ai.operation.name": "chat", "gen_ai.request.model": route, "gen_ai.agent.name": telemetry.currentAgent() },
     }, async () => {
+      const safeSystem = redactText(system).text;
+      const safeUser = redactText(user).text;
+      assertNoPii({ system: safeSystem, user: safeUser }, "llm request");
       const r = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...correlationHeaders(), ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model: route, ...(temperature === undefined ? {} : { temperature }), response_format: { type: "json_object" },
-          messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+          messages: [{ role: "system", content: safeSystem }, { role: "user", content: safeUser }] }),
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!r.ok) throw new Error(`litellm responded ${r.status}`);
@@ -51,11 +55,14 @@ export function llmAgent({ mcp, llm, skills, rules = stubAgent(mcp) }) {
     async recommend({ holdId, stage }) {
       const skill = skills[stage];
       if (!skill) throw new Error(`no skill for stage ${stage}`);
-      const system = skill.prompt;
+      const system = redactText(skill.prompt).text;
       let floor;
       try {
         floor = await rules.recommend({ holdId, stage });
-        const { prompt: userPrompt } = buildGuardedUserPrompt(holdId, await gatherContext(skill, mcp, holdId));
+        // Guard first (fenced untrusted data), then redact personal data, then refuse if any is left.
+        const { prompt: guarded } = buildGuardedUserPrompt(holdId, await gatherContext(skill, mcp, holdId));
+        const userPrompt = redactText(guarded).text;
+        assertNoPii({ system, userPrompt }, "llm prompt");
         const raw = await llm.complete(system, userPrompt);
         const out = validateRecommendation(validateStrictOutputSchema(parseModelJson(raw)));
         if (out.recommendation === "release" && floor.recommendation === "keep_hold") {

@@ -4,6 +4,7 @@ import { createMetrics } from "./metrics.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
 import { currentCorrelationId } from "./correlation.mjs";
+import { redactValue, assertNoPii } from "./pii.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -16,7 +17,18 @@ export function createService({
 }) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
-  const log = (event, data) => audit.push({ at: now(), event, correlationId: currentCorrelationId() || null, ...data });
+  const log = (event, data) => {
+    const { value: safeData, types } = redactValue(data);
+    const entry = {
+      at: now(),
+      event,
+      correlationId: currentCorrelationId() || null,
+      ...safeData,
+      ...(types.length > 0 ? { piiRedacted: types } : {}),
+    };
+    assertNoPii(entry, "audit log");
+    audit.push(entry);
+  };
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
 
@@ -54,13 +66,14 @@ export function createService({
     metrics: m,
     killSwitch: {
       get: () => killSwitch.get(),
+      // Local switch answers at once; the shared one answers after writing the store, so callers await either.
       set(tier, { by, reason }) {
-        const k = killSwitch.set(tier, { by, reason });
-        m.setKillSwitchTier(k.tier);
-        log("kill_switch", { tier: k.name, by, reason: k.reason });
-        return k;
+        const done = (k) => { m.setKillSwitchTier(k.tier); log("kill_switch", { tier: k.name, by, reason: k.reason }); return k; };
+        const r = killSwitch.set(tier, { by, reason });
+        return typeof r?.then === "function" ? r.then(done) : done(r);
       },
     },
+    syncKillSwitchMetric: () => m.setKillSwitchTier(killSwitch.get().tier),   // the shared switch can change without this pod being asked
     audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");
