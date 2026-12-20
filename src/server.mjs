@@ -41,7 +41,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // SKILL_PROMPTS_DIR holds <stage>.md files, mounted from the skill registry.
     const dir = env.SKILL_PROMPTS_DIR || "/skills";
     const prompts = Object.fromEntries(stages.map((st) => [st, readFileSync(`${dir}/${st}.md`, "utf8")]));
-    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default" }) });
+    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
   const server = createServer(createService({ agent, erp, stages }));

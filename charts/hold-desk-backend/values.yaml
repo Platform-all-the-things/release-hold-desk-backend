@@ -79,6 +79,11 @@ probes:
       port: http
     periodSeconds: 20
 
+# Optional: mount skill prompts for AGENT_MODE=llm. Set skillPrompts (stage -> prompt text),
+# plus extraVolumes/extraVolumeMounts below and AGENT_MODE=llm; deploy repo's overlays/llm.yaml does all of it.
+skillPrompts: {}
+skillPromptsConfigMap: hold-desk-skills
+
 extraVolumes: []
 extraVolumeMounts: []
 
