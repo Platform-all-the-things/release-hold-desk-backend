@@ -1,0 +1,48 @@
+name: skills-kind
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - charts/**
+      - Dockerfile
+      - scripts/skills-kind-test.sh
+      - .github/workflows/skills-kind.yml
+  push:
+    branches: [main]
+    paths:
+      - src/skills.mjs
+      - charts/**
+      - scripts/skills-kind-test.sh
+
+permissions:
+  contents: read
+
+jobs:
+  skills-on-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Platform-all-the-things/foundation-cluster
+          path: .foundation-cluster
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: skills
+      - name: Skill manifests mounted, loaded and verified
+        run: scripts/skills-kind-test.sh
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods,rolebinding,cm -A -o wide | head -60 || true
+          kubectl -n hold-desk-skills logs -l app.kubernetes.io/instance=hd --tail=60 --prefix || true
+          kubectl -n hold-desk-skills get events --sort-by=.lastTimestamp | tail -20 || true
+          kubectl -n hold-desk-skills describe pods | tail -60 || true
