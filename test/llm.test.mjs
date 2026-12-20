@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { llmAgent, litellmClient } from "../src/llm.mjs";
+import { llmAgent, litellmClient, parseModelJson } from "../src/llm.mjs";
 import { fakes } from "./fakes.mjs";
 
 const prompts = { credit: "credit prompt", pricing: "pricing prompt" };
@@ -41,4 +41,21 @@ test("LiteLLM client sends a route name with the bearer key", async () => {
   assert.equal(req.url, "http://litellm:4000/v1/chat/completions");
   assert.equal(JSON.parse(req.init.body).model, "default");
   assert.equal(req.init.headers.authorization, "Bearer k");
+});
+test("temperature is omitted unless configured", async () => {
+  const bodies = [];
+  const fetchImpl = async (url, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; };
+  await litellmClient({ baseUrl: "http://x", fetchImpl }).complete("s", "u");
+  await litellmClient({ baseUrl: "http://x", temperature: 0, fetchImpl }).complete("s", "u");
+  assert.equal("temperature" in bodies[0], false);
+  assert.equal(bodies[1].temperature, 0);
+});
+test("accepts fenced or wrapped JSON from the model, rejects prose", async () => {
+  const obj = { recommendation: "keep_hold", rationale: "r", evidence: [] };
+  assert.deepEqual(parseModelJson("```json\n" + JSON.stringify(obj) + "\n```"), obj);
+  assert.deepEqual(parseModelJson("Here you go:\n" + JSON.stringify(obj) + "\nDone."), obj);
+  assert.throws(() => parseModelJson("I recommend keeping the hold."));
+  const { mcp } = fakes();
+  const out = await llmAgent({ mcp, llm: reply("```json\n" + JSON.stringify(good("keep_hold")) + "\n```"), prompts }).recommend({ holdId: "H-2", stage: "credit" });
+  assert.equal(out.recommendation, "keep_hold");
 });
