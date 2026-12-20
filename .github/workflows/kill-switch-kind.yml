@@ -44,4 +44,5 @@ jobs:
         run: |
           kubectl get pods,rolebinding,cm -A -o wide | head -60 || true
           kubectl -n hold-desk logs -l app.kubernetes.io/instance=hd --tail=60 --prefix || true
+          kubectl -n hold-desk get events --sort-by=.lastTimestamp | tail -20 || true
           kubectl -n hold-desk describe pods | tail -60 || true

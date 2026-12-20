@@ -32,6 +32,11 @@ DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5001/hold
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "no digest for the pushed image: $DIGEST"
 ok "image built and pushed: $DIGEST"
 
+# The nodes must be able to pull it before the chart is involved.
+node="$(kind get nodes | head -1)"
+docker exec "$node" crictl pull "localhost:5001/hold-desk-backend:ci@$DIGEST" >/tmp/crictl.out 2>&1 || { cat /tmp/crictl.out; docker exec "$node" sh -c 'grep -n "config_path\|registry" /etc/containerd/config.toml | head -20; ls -R /etc/containerd/certs.d'; die "node cannot pull from the local registry"; }
+ok "node pulls from the local registry"
+
 # 3. Chart, two replicas, shared kill switch.
 helm dependency build charts/hold-desk-backend >/dev/null
 install() {
