@@ -5,6 +5,7 @@ import { createTelemetry } from "./telemetry.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
 import { currentCorrelationId } from "./correlation.mjs";
 import { redactValue, assertNoPii } from "./pii.mjs";
+import { chain, verifyChain } from "./auditchain.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -27,7 +28,7 @@ export function createService({
       ...(types.length > 0 ? { piiRedacted: types } : {}),
     };
     assertNoPii(entry, "audit log");
-    audit.push(entry);
+    audit.push(chain(entry, audit[audit.length - 1]));
   };
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
@@ -74,6 +75,7 @@ export function createService({
       },
     },
     syncKillSwitchMetric: () => m.setKillSwitchTier(killSwitch.get().tier),   // the shared switch can change without this pod being asked
+    verifyAudit: (anchor) => verifyChain(audit, { anchor }),
     audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");
