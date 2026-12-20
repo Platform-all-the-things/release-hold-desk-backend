@@ -5,8 +5,9 @@ import { erpClient } from "./erp.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
 import { readFileSync } from "node:fs";
+import { createKillSwitch } from "./killswitch.mjs";
 
-export function createServer(service) {
+export function createServer(service, { switchGroup = "platform-security" } = {}) {
   return http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
@@ -17,6 +18,17 @@ export function createServer(service) {
         return res.end(service.metrics.render());
       }
       if (parts[0] !== "api") return send(404, { error: "not found" });
+      if (parts[1] === "admin" && parts[2] === "killswitch") {
+        if (req.method === "GET") return send(200, service.killSwitch.get());
+        // Fail closed: only members of the switch group may change it (gateway sets both headers).
+        const groups = String(req.headers["x-forwarded-groups"] || "").split(",").map((g) => g.trim());
+        if (!req.headers["x-forwarded-user"]) return send(401, { error: "identity is required" });
+        if (!groups.includes(switchGroup)) return send(403, { error: `kill switch changes need the ${switchGroup} group` });
+        if (req.method !== "PUT") return send(405, { error: "method not allowed" });
+        let raw = ""; for await (const c of req) { raw += c; if (raw.length > 4096) return send(413, { error: "too large" }); }
+        const b = raw ? JSON.parse(raw) : {};
+        return send(200, service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
+      }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit() });
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await service.recommend(parts[2]));
@@ -50,7 +62,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages, telemetry, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }));
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch: createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 }), approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security" });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }
