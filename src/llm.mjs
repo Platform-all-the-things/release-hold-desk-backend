@@ -9,6 +9,7 @@
 import { validateRecommendation, stubAgent } from "./agent.mjs";
 import { createTelemetry, KIND } from "./telemetry.mjs";
 import { gatherContext } from "./skills.mjs";
+import { correlationHeaders } from "./correlation.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
 export function parseModelJson(text) {
@@ -30,7 +31,7 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
     }, async () => {
       const r = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+        headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...correlationHeaders(), ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model: route, ...(temperature === undefined ? {} : { temperature }), response_format: { type: "json_object" },
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
         signal: AbortSignal.timeout(timeoutMs),

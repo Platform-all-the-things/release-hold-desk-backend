@@ -3,6 +3,7 @@
 import { createMetrics } from "./metrics.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
+import { currentCorrelationId } from "./correlation.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -15,7 +16,7 @@ export function createService({
 }) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
-  const log = (event, data) => audit.push({ at: now(), event, ...data });
+  const log = (event, data) => audit.push({ at: now(), event, correlationId: currentCorrelationId() || null, ...data });
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
 
@@ -60,7 +61,7 @@ export function createService({
         return k;
       },
     },
-    audit: () => audit.slice(),
+    audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");
       sweep();
