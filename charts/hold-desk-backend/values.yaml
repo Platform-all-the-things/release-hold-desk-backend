@@ -57,7 +57,11 @@ service:
 telemetry:
   otlpEndpoint: ""
 
-podAnnotations: {}
+# Prometheus scrapes the approval metrics (telemetry contract, "Hold Desk backend").
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+  prometheus.io/path: "/metrics"
 
 resources:
   requests:

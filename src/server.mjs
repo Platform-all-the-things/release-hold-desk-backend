@@ -2,6 +2,7 @@ import http from "node:http";
 import { createService } from "./service.mjs";
 import { httpAgent, stubAgent, mcpClient } from "./agent.mjs";
 import { erpClient } from "./erp.mjs";
+import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
 import { readFileSync } from "node:fs";
 
@@ -11,6 +12,10 @@ export function createServer(service) {
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
     try {
       if (req.method === "GET" && parts[0] === "healthz") return send(200, { status: "ok" });
+      if (req.method === "GET" && parts[0] === "metrics") {
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+        return res.end(service.metrics.render());
+      }
       if (parts[0] !== "api") return send(404, { error: "not found" });
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit() });
@@ -31,8 +36,9 @@ export function createServer(service) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const env = process.env;
   const stages = (env.STAGES || "credit,pricing").split(",").map((x) => x.trim()).filter(Boolean);
-  const erp = erpClient(env.ERP_URL || "http://erp-mock:8080");
-  const mcp = mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080");
+  const telemetry = createTelemetry();
+  const erp = erpClient(env.ERP_URL || "http://erp-mock:8080", fetch, telemetry.traceHeaders);
+  const mcp = mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080", fetch, telemetry);
   // AGENT_MODE: stub (rules only, default) | llm (LiteLLM route + skill prompts) | http (external agent at AGENT_URL, e.g. kagent)
   const mode = env.AGENT_URL ? "http" : env.AGENT_MODE || "stub";
   let agent;
@@ -41,10 +47,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // SKILL_PROMPTS_DIR holds <stage>.md files, mounted from the skill registry.
     const dir = env.SKILL_PROMPTS_DIR || "/skills";
     const prompts = Object.fromEntries(stages.map((st) => [st, readFileSync(`${dir}/${st}.md`, "utf8")]));
-    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
+    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages }));
+  const server = createServer(createService({ agent, erp, stages, telemetry, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }));
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
-  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(() => process.exit(0)));
+  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

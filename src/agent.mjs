@@ -1,3 +1,5 @@
+import { createTelemetry, KIND } from "./telemetry.mjs";
+
 // Agent contract (v1). The backend only depends on this shape, so the real agent
 // (kagent, once the PostgreSQL decision is made) can replace the stub with no backend change.
 //
@@ -70,18 +72,22 @@ export function pricingRules(order) {
   return { recommendation: "keep_hold", rationale: `Discount ${d}% is above the ${l}% limit by ${d - l} points.`, evidence };
 }
 
-export function mcpClient(baseUrl, fetchImpl = fetch) {
+export function mcpClient(baseUrl, fetchImpl = fetch, telemetry = createTelemetry({ env: {} })) {
   let n = 0;
   return {
-    async call(name, args) {
+    // Each tool call is a client span (gen_ai.operation.name=execute_tool) inside the agent run, and its trace context goes to the tool server.
+    call: (name, args) => telemetry.withSpan(`execute_tool ${name}`, {
+      kind: KIND.CLIENT,
+      attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.agent.name": telemetry.currentAgent() },
+    }, async () => {
       const r = await fetchImpl(`${baseUrl}/mcp`, {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST", headers: { "content-type": "application/json", ...telemetry.traceHeaders() },
         body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method: "tools/call", params: { name, arguments: args } }),
         signal: AbortSignal.timeout(10000),
       });
       const j = await r.json();
       if (j.error || j.result?.isError) throw new Error(`tool ${name} failed: ${j.error?.message || j.result.content?.[0]?.text}`);
       return j.result.structuredContent;
-    },
+    }),
   };
 }

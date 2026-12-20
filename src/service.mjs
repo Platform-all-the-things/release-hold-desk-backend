@@ -1,13 +1,46 @@
 // Core workflow. Rule: an agent recommendation never releases a hold. Only approve() does,
 // and only for a recorded recommendation, by a named person.
-export function createService({ agent, erp, stages = ["credit"], now = () => new Date().toISOString() }) {
+import { createMetrics } from "./metrics.mjs";
+import { createTelemetry } from "./telemetry.mjs";
+
+export function createService({
+  agent, erp, stages = ["credit"],
+  now = () => new Date().toISOString(),
+  nowMs = () => Date.now(),
+  approvalTtlSeconds = 0,             // 0 = recommendations never expire
+  telemetry = createTelemetry({ env: {} }),
+  metrics,
+}) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
   const log = (event, data) => audit.push({ at: now(), event, ...data });
+  const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
+  const isPending = (rec) => !rec.decision;
+
+  // Pending recommendations older than the TTL become expired decisions.
+  function sweep() {
+    if (!approvalTtlSeconds) return;
+    for (const rec of recs.values()) {
+      if (isPending(rec) && waitSeconds(rec) > approvalTtlSeconds) {
+        rec.decision = { decision: "expired", by: null, comment: null, at: now() };
+        m.decided("expired", waitSeconds(rec));
+        log("decided", { holdId: rec.holdId, decision: "expired", agentRecommended: rec.recommendation });
+      }
+    }
+  }
+  const m = metrics || createMetrics({ pending: () => { sweep(); return [...recs.values()].filter(isPending).length; } });
+
+  // A release was asked for without a valid approval: count it, then refuse.
+  const refuseRelease = (decision, status, message) => {
+    if (decision === "approve") m.unapprovedReleaseAttempt();
+    return httpError(status, message);
+  };
 
   return {
+    metrics: m,
     audit: () => audit.slice(),
     async listHolds() {
+      sweep();
       const lists = await Promise.all(stages.map((st) => erp.get(`/v1/holds?status=open&stage=${encodeURIComponent(st)}`)));
       return lists.flatMap((l) => l.items).map((h) => ({ ...h, recommendation: recs.get(h.id) || null }));
     },
@@ -15,24 +48,34 @@ export function createService({ agent, erp, stages = ["credit"], now = () => new
       const hold = await erp.get(`/v1/holds/${encodeURIComponent(holdId)}`);
       if (hold.status !== "open") throw httpError(409, "hold is not open");
       if (!stages.includes(hold.stage)) throw httpError(409, `stage ${hold.stage} is not enabled`);
-      const out = await agent.recommend({ holdId, stage: hold.stage });
-      const rec = { ...out, holdId, at: now(), decision: null };
+      const agentName = `hold-desk-${hold.stage}`;
+      const { degraded: _degraded, ...out } = await telemetry.withSpan(`invoke_agent ${agentName}`, {
+        attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agentName, "holddesk.stage": hold.stage },
+      }, async (span) => {
+        const r = await agent.recommend({ holdId, stage: hold.stage });
+        if (r.degraded) span.setError(r.degraded);   // the model path failed and the agent fell back to escalate
+        return r;
+      });
+      const rec = { ...out, holdId, at: now(), createdMs: nowMs(), decision: null };
       recs.set(holdId, rec);
+      m.recommended(hold.stage);
       log("recommended", { holdId, recommendation: out.recommendation });
       await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/notes`, { author: "hold-desk-backend", text: `Recommendation: ${out.recommendation}. ${out.rationale}` }).catch(() => {});
       return rec;
     },
     async decide(holdId, { decision, by, comment }) {
-      if (!by) throw httpError(401, "approver identity is required");
+      sweep();
+      if (!by) throw refuseRelease(decision, 401, "approver identity is required");
       if (!["approve", "reject"].includes(decision)) throw httpError(400, "decision must be approve or reject");
       const rec = recs.get(holdId);
-      if (!rec) throw httpError(409, "no recommendation recorded for this hold; request one first");
-      if (rec.decision) throw httpError(409, "hold already decided");
+      if (!rec) throw refuseRelease(decision, 409, "no recommendation recorded for this hold; request one first");
+      if (rec.decision) throw refuseRelease(decision, 409, rec.decision.decision === "expired" ? "recommendation expired; request a new one" : "hold already decided");
       if (decision === "approve") {
-        if (rec.recommendation !== "release" && !comment) throw httpError(400, "approving against the recommendation needs a comment");
+        if (rec.recommendation !== "release" && !comment) throw refuseRelease(decision, 400, "approving against the recommendation needs a comment");
         await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/release`, { releasedBy: by, reason: comment || rec.rationale });
       }
       rec.decision = { decision, by, comment: comment || null, at: now() };
+      m.decided(decision === "approve" ? "approved" : "rejected", waitSeconds(rec));
       log("decided", { holdId, decision, by, agentRecommended: rec.recommendation });
       return rec;
     },

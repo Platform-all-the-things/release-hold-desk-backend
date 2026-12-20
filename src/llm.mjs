@@ -7,6 +7,7 @@
 // Safety: the agent fails closed. Any model, network or format problem becomes an "escalate" recommendation,
 // and a "release" is downgraded to "escalate" when the deterministic rules for the stage say keep_hold.
 import { validateRecommendation, stubAgent } from "./agent.mjs";
+import { createTelemetry, KIND } from "./telemetry.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
 export function parseModelJson(text) {
@@ -19,12 +20,16 @@ export function parseModelJson(text) {
   throw new Error("model reply is not JSON");
 }
 
-export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, fetchImpl = fetch }) {
+export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, fetchImpl = fetch, telemetry = createTelemetry({ env: {} }) }) {
   return {
-    async complete(system, user) {
+    // A model call is a client span (gen_ai.operation.name=chat) inside the agent run. The model is the route name.
+    complete: (system, user) => telemetry.withSpan(`chat ${route}`, {
+      kind: KIND.CLIENT,
+      attributes: { "gen_ai.operation.name": "chat", "gen_ai.request.model": route, "gen_ai.agent.name": telemetry.currentAgent() },
+    }, async () => {
       const r = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+        headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model: route, ...(temperature === undefined ? {} : { temperature }), response_format: { type: "json_object" },
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
         signal: AbortSignal.timeout(timeoutMs),
@@ -34,7 +39,7 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
       const text = j.choices?.[0]?.message?.content;
       if (typeof text !== "string") throw new Error("litellm returned no content");
       return text;
-    },
+    }),
   };
 }
 
@@ -63,7 +68,7 @@ export function llmAgent({ mcp, llm, prompts, rules = stubAgent(mcp) }) {
         }
         return out;
       } catch (e) {
-        return { recommendation: "escalate", rationale: `Automatic review failed (${e.message}). A person must review this hold.`, evidence: floor ? floor.evidence : [] };
+        return { recommendation: "escalate", rationale: `Automatic review failed (${e.message}). A person must review this hold.`, evidence: floor ? floor.evidence : [], degraded: `model path failed: ${e.message}` };
       }
     },
   };
