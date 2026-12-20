@@ -9,6 +9,9 @@ on:
       version:
         description: Published version to verify (tag without the v)
         default: "0.1.1"
+  pull_request:
+    paths:
+      - .github/workflows/verify-published.yml
   push:
     branches: [main]
     paths:
