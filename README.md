@@ -51,3 +51,15 @@ Follows `docs/telemetry-contract.md` in foundation-observability.
 - **Resource attributes:** `service.name`, `service.version`, `deployment.environment.name`, `org.profile`, `org.owner` and `org.repo` come from `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which the `platform-service` chart sets. Traces are exported as OTLP/HTTP JSON to `OTEL_EXPORTER_OTLP_ENDPOINT` (`telemetry.otlpEndpoint` in the chart). With no endpoint nothing is exported. The exporter is a small zero-dependency module (`src/telemetry.mjs`, the same file in every Hold Desk service).
 - **Agent run traces:** `invoke_agent hold-desk-<stage>` (`gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`), with child spans `chat <route>` (`gen_ai.request.model` is the route name) and `execute_tool <tool>` (`gen_ai.tool.name`). The run span is an error when the model path failed and the agent fell back to escalate. The trace context also goes to the MCP server and the ERP.
 - **Metrics at `/metrics`** (pods are annotated for scraping): `holddesk_recommendations_total{stage}`, `holddesk_pending_approvals`, `holddesk_approval_decisions_total{decision}` (`approved`, `rejected`, `expired`), `holddesk_approval_wait_seconds` and `holddesk_unapproved_release_attempts_total`. The last one counts an approval attempted without a valid approval (no identity, no recommendation, already decided, expired, or missing the required comment) and must stay 0 in normal use. `APPROVAL_TTL_SECONDS` (default 0, off) makes pending recommendations expire.
+
+## Kill switch
+
+Three tiers, held in memory and effective on the next request (`KILL_SWITCH_TIER` sets the starting tier; an invalid value fails closed to tier 3):
+
+| Tier | Name | Refused |
+|---|---|---|
+| 1 | writes | approve (no ERP release); recommend and reject still work |
+| 2 | agent | tier 1 plus new recommendations |
+| 3 | halt | every `/api` call except audit reads and the switch |
+
+`GET /api/admin/killswitch` shows the state. `PUT /api/admin/killswitch {"tier":1,"reason":"..."}` changes it and needs `x-forwarded-user` and the group named by `KILL_SWITCH_GROUP` (default `platform-security`) in `x-forwarded-groups`. Changes and blocked calls are audited; metrics `holddesk_kill_switch_tier` and `holddesk_kill_switch_blocked_total`.

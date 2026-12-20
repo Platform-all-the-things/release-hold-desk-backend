@@ -6,6 +6,8 @@ export function createMetrics({ pending = () => 0 } = {}) {
   const recommendations = new Map();          // stage -> count
   const decisions = { approved: 0, rejected: 0, expired: 0 };
   let unapprovedReleaseAttempts = 0;
+  let killTier = 0;
+  const blocked = new Map();
   const buckets = [1, 5, 15, 60, 300, 900, 3600, 14400, 86400];
   const wait = { counts: buckets.map(() => 0), sum: 0, count: 0 };
 
@@ -18,6 +20,8 @@ export function createMetrics({ pending = () => 0 } = {}) {
     },
     // A release was requested without a valid approval (no identity, no recommendation, already decided, expired). Must stay 0 in normal use.
     unapprovedReleaseAttempt: () => { unapprovedReleaseAttempts += 1; },
+    setKillSwitchTier: (t) => { killTier = t; },
+    killSwitchBlocked: (action) => blocked.set(action, (blocked.get(action) || 0) + 1),
     render() {
       const out = [];
       out.push("# HELP holddesk_recommendations_total Recommendations the agent produced", "# TYPE holddesk_recommendations_total counter");
@@ -29,6 +33,9 @@ export function createMetrics({ pending = () => 0 } = {}) {
       buckets.forEach((b, i) => out.push(`holddesk_approval_wait_seconds_bucket${lab({ le: b })} ${wait.counts[i]}`));
       out.push(`holddesk_approval_wait_seconds_bucket${lab({ le: "+Inf" })} ${wait.count}`, `holddesk_approval_wait_seconds_sum ${wait.sum}`, `holddesk_approval_wait_seconds_count ${wait.count}`);
       out.push("# HELP holddesk_unapproved_release_attempts_total Release calls without an approval. Must stay 0", "# TYPE holddesk_unapproved_release_attempts_total counter", `holddesk_unapproved_release_attempts_total ${unapprovedReleaseAttempts}`);
+      out.push("# HELP holddesk_kill_switch_tier Kill switch tier: 0 off, 1 writes, 2 agent, 3 halt", "# TYPE holddesk_kill_switch_tier gauge", `holddesk_kill_switch_tier ${killTier}`);
+      out.push("# HELP holddesk_kill_switch_blocked_total Calls refused by the kill switch", "# TYPE holddesk_kill_switch_blocked_total counter");
+      for (const [action, n] of blocked) out.push(`holddesk_kill_switch_blocked_total${lab({ action })} ${n}`);
       return out.join("\n") + "\n";
     },
   };

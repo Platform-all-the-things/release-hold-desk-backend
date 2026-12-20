@@ -2,6 +2,7 @@
 // and only for a recorded recommendation, by a named person.
 import { createMetrics } from "./metrics.mjs";
 import { createTelemetry } from "./telemetry.mjs";
+import { createKillSwitch } from "./killswitch.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -10,6 +11,7 @@ export function createService({
   approvalTtlSeconds = 0,             // 0 = recommendations never expire
   telemetry = createTelemetry({ env: {} }),
   metrics,
+  killSwitch = createKillSwitch({ now }),
 }) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
@@ -30,21 +32,43 @@ export function createService({
   }
   const m = metrics || createMetrics({ pending: () => { sweep(); return [...recs.values()].filter(isPending).length; } });
 
+  m.setKillSwitchTier(killSwitch.get().tier);
+
   // A release was asked for without a valid approval: count it, then refuse.
   const refuseRelease = (decision, status, message) => {
     if (decision === "approve") m.unapprovedReleaseAttempt();
     return httpError(status, message);
   };
 
+  const guard = (action) => {
+    if (killSwitch.blocks(action)) {
+      const k = killSwitch.get();
+      m.killSwitchBlocked(action);
+      log("blocked", { action, tier: k.name, reason: k.reason });
+      throw httpError(503, `kill switch engaged (${k.name}): ${action} is disabled`);
+    }
+  };
+
   return {
     metrics: m,
+    killSwitch: {
+      get: () => killSwitch.get(),
+      set(tier, { by, reason }) {
+        const k = killSwitch.set(tier, { by, reason });
+        m.setKillSwitchTier(k.tier);
+        log("kill_switch", { tier: k.name, by, reason: k.reason });
+        return k;
+      },
+    },
     audit: () => audit.slice(),
     async listHolds() {
+      guard("read");
       sweep();
       const lists = await Promise.all(stages.map((st) => erp.get(`/v1/holds?status=open&stage=${encodeURIComponent(st)}`)));
       return lists.flatMap((l) => l.items).map((h) => ({ ...h, recommendation: recs.get(h.id) || null }));
     },
     async recommend(holdId) {
+      guard("recommend");
       const hold = await erp.get(`/v1/holds/${encodeURIComponent(holdId)}`);
       if (hold.status !== "open") throw httpError(409, "hold is not open");
       if (!stages.includes(hold.stage)) throw httpError(409, `stage ${hold.stage} is not enabled`);
@@ -64,6 +88,7 @@ export function createService({
       return rec;
     },
     async decide(holdId, { decision, by, comment }) {
+      guard(decision === "approve" ? "release" : "decide");
       sweep();
       if (!by) throw refuseRelease(decision, 401, "approver identity is required");
       if (!["approve", "reject"].includes(decision)) throw httpError(400, "decision must be approve or reject");
