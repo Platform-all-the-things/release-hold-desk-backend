@@ -11,10 +11,31 @@ import { correlationHeaders } from "./correlation.mjs";
 //               "rationale": "text", "evidence": [{ "tool": "get_customer_credit", "summary": "..." }] }
 export const RECOMMENDATIONS = ["release", "keep_hold", "escalate"];
 
+// Tools an agent may cite as evidence. All are read-only; there is deliberately no write tool, so a
+// recommendation naming anything else (for example a release) is refused, not trusted.
+export const READ_ONLY_TOOLS = ["list_open_holds", "get_hold", "get_customer_credit", "list_customer_invoices", "get_order"];
+const ALLOWED_FIELDS = ["recommendation", "rationale", "evidence"];
+
+// The agent's output is the only thing it can write into our system, so it is validated strictly:
+// exact fields, bounded lengths, read-only tool names, string summaries. Anything else is refused.
 export function validateRecommendation(r) {
-  if (!r || !RECOMMENDATIONS.includes(r.recommendation)) throw new Error("agent returned an invalid recommendation");
-  if (typeof r.rationale !== "string" || !r.rationale) throw new Error("agent returned no rationale");
-  return { recommendation: r.recommendation, rationale: r.rationale.slice(0, 2000), evidence: Array.isArray(r.evidence) ? r.evidence.slice(0, 20) : [] };
+  if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("agent returned an invalid recommendation");
+  const extra = Object.keys(r).filter((k) => !ALLOWED_FIELDS.includes(k));
+  if (extra.length) throw new Error(`agent returned unexpected fields: ${extra.join(", ")}`);
+  if (!RECOMMENDATIONS.includes(r.recommendation)) throw new Error("agent returned an invalid recommendation");
+  if (typeof r.rationale !== "string" || !r.rationale.trim()) throw new Error("agent returned no rationale");
+  if (r.rationale.length > 2000) throw new Error("agent rationale is too long");
+  const ev = r.evidence === undefined ? [] : r.evidence;
+  if (!Array.isArray(ev) || ev.length > 20) throw new Error("agent evidence must be a list of at most 20 items");
+  const evidence = ev.map((e) => {
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw new Error("agent evidence item is not an object");
+    const bad = Object.keys(e).filter((k) => k !== "tool" && k !== "summary");
+    if (bad.length) throw new Error(`agent evidence has unexpected fields: ${bad.join(", ")}`);
+    if (!READ_ONLY_TOOLS.includes(e.tool)) throw new Error(`agent cited a tool outside the read-only grant: ${String(e.tool).slice(0, 40)}`);
+    if (typeof e.summary !== "string" || e.summary.length > 500) throw new Error("agent evidence summary must be a string of at most 500 characters");
+    return { tool: e.tool, summary: e.summary };
+  });
+  return { recommendation: r.recommendation, rationale: r.rationale, evidence };
 }
 
 export function httpAgent(baseUrl, fetchImpl = fetch) {
