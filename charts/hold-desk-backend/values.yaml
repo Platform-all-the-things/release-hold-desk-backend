@@ -86,6 +86,8 @@ probes:
 # Optional: mount skill prompts for AGENT_MODE=llm. Set skillPrompts (stage -> prompt text),
 # plus extraVolumes/extraVolumeMounts below and AGENT_MODE=llm; deploy repo's overlays/llm.yaml does all of it.
 skillPrompts: {}
+# stage -> JSON text of the skill manifest (tool grant, call budget, context plan, prompt sha256). Generated with the prompts.
+skillManifests: {}
 skillPromptsConfigMap: hold-desk-skills
 
 extraVolumes: []

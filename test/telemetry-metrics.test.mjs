@@ -5,7 +5,7 @@ import { stubAgent, mcpClient } from "../src/agent.mjs";
 import { llmAgent, litellmClient } from "../src/llm.mjs";
 import { createTelemetry } from "../src/telemetry.mjs";
 import { createServer } from "../src/server.mjs";
-import { fakes } from "./fakes.mjs";
+import { fakes, skillSet } from "./fakes.mjs";
 
 const ENV = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://c:4318", OTEL_SERVICE_NAME: "hold-desk-backend", OTEL_RESOURCE_ATTRIBUTES: "org.profile=release,org.owner=platform-foundation,org.repo=release-hold-desk-backend" };
 const val = (text, line) => { const m = text.split("\n").find((l) => l.startsWith(line + " ") || l === line); return m ? Number(m.slice(line.length + 1)) : undefined; };
@@ -76,7 +76,7 @@ test("an agent run is one invoke_agent span with tool and model child spans in t
   const modelFetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ recommendation: "release", rationale: "ok", evidence: [] }) } }] }) });
   const mcp = mcpClient("http://mcp", mcpFetch, telemetry);
   const llm = litellmClient({ baseUrl: "http://llm", route: "default", fetchImpl: modelFetch, telemetry });
-  const service = createService({ agent: llmAgent({ mcp, llm, prompts: { credit: "p", pricing: "p" } }), erp: f.erp, stages: ["credit"], telemetry });
+  const service = createService({ agent: llmAgent({ mcp, llm, skills: skillSet }), erp: f.erp, stages: ["credit"], telemetry });
   await service.recommend("H-1");
   await telemetry.flush();
   const spans = posts.flatMap((p) => p.resourceSpans[0].scopeSpans[0].spans);
@@ -100,7 +100,7 @@ test("a failed model path marks the run span as error and the answer is escalate
   const telemetry = createTelemetry({ env: ENV, fetchImpl: async (u, i) => { posts.push(JSON.parse(i.body)); return { ok: true }; } });
   const f = fakes();
   const llm = { complete: async () => { throw new Error("boom"); } };
-  const service = createService({ agent: llmAgent({ mcp: f.mcp, llm, prompts: { credit: "p" } }), erp: f.erp, stages: ["credit"], telemetry });
+  const service = createService({ agent: llmAgent({ mcp: f.mcp, llm, skills: skillSet }), erp: f.erp, stages: ["credit"], telemetry });
   const rec = await service.recommend("H-1");
   await telemetry.flush();
   assert.equal(rec.recommendation, "escalate");

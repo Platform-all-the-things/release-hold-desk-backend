@@ -4,7 +4,7 @@ import { httpAgent, stubAgent, mcpClient } from "./agent.mjs";
 import { erpClient } from "./erp.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { llmAgent, litellmClient } from "./llm.mjs";
-import { readFileSync } from "node:fs";
+import { loadSkill } from "./skills.mjs";
 import { createKillSwitch } from "./killswitch.mjs";
 import { callerStore, roleFromGroups } from "./caller.mjs";
 
@@ -57,10 +57,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   let agent;
   if (mode === "http") agent = httpAgent(env.AGENT_URL);
   else if (mode === "llm") {
-    // SKILL_PROMPTS_DIR holds <stage>.md files, mounted from the skill registry.
+    // SKILL_PROMPTS_DIR holds <stage>.md and <stage>.json per stage, mounted from the skill registry.
+    // A missing file or a checksum mismatch stops startup: the backend never runs an unverified skill.
     const dir = env.SKILL_PROMPTS_DIR || "/skills";
-    const prompts = Object.fromEntries(stages.map((st) => [st, readFileSync(`${dir}/${st}.md`, "utf8")]));
-    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
+    const skills = Object.fromEntries(stages.map((st) => [st, loadSkill(dir, st)]));
+    agent = llmAgent({ mcp, skills, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
   const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch: createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 }), approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });

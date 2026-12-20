@@ -11,4 +11,7 @@ data:
   {{- range $stage, $text := .Values.skillPrompts }}
   {{ $stage }}.md: {{ $text | toJson }}
   {{- end }}
+  {{- range $stage, $text := .Values.skillManifests }}
+  {{ $stage }}.json: {{ $text | toJson }}
+  {{- end }}
 {{- end }}
