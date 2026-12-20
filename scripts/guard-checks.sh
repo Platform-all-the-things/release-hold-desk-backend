@@ -22,5 +22,8 @@ out="$(helm template pos charts/hold-desk-backend -f "$A/local/values.yaml" -f c
   --set 'extraVolumes[0].name=skills' --set 'extraVolumes[0].configMap.name=hold-desk-skills' \
   --set 'extraVolumeMounts[0].name=skills' --set 'extraVolumeMounts[0].mountPath=/skills' --set 'extraVolumeMounts[0].readOnly=true' 2>&1)"
 if echo "$out" | grep -q "credit.md" && echo "$out" | grep -q "credit.json" && echo "$out" | grep -q "mountPath: /skills"; then echo "ok   render    skill prompts ConfigMap and mount"; else echo "FAIL render    skill prompts ConfigMap and mount"; fail=1; fi
+expect_fail "default role outside local" -f "$A/gke/values.yaml" -f charts/hold-desk-backend/values-staging.yaml --set defaultUserRole=approver
+expect_fail "unknown default role"       -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml --set defaultUserRole=root
+if helm template pos charts/hold-desk-backend -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml 2>&1 | grep -q "DEFAULT_USER_ROLE"; then echo "ok   render    local default role reaches the pod"; else echo "FAIL render    local default role"; fail=1; fi
 echo "guard-checks: $([ $fail = 0 ] && echo ok || echo FAIL)"
 exit $fail

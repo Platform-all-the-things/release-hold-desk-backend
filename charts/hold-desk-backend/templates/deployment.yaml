@@ -1,1 +1,6 @@
+{{- if .Values.defaultUserRole -}}
+{{- if not (has .Values.defaultUserRole (list "clerk" "approver" "auditor")) -}}{{- fail "defaultUserRole must be clerk, approver or auditor" -}}{{- end -}}
+{{- if ne .Values.global.environment "local" -}}{{- fail "defaultUserRole is for the local environment only: staging and production must get the caller's role from the gateway" -}}{{- end -}}
+{{- $_ := set .Values "env" (append (.Values.env | default list) (dict "name" "DEFAULT_USER_ROLE" "value" .Values.defaultUserRole)) -}}
+{{- end -}}
 {{ include "platform-service.deployment" . }}
