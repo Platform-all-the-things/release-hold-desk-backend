@@ -25,5 +25,11 @@ if echo "$out" | grep -q "credit.md" && echo "$out" | grep -q "credit.json" && e
 expect_fail "default role outside local" -f "$A/gke/values.yaml" -f charts/hold-desk-backend/values-staging.yaml --set defaultUserRole=approver
 expect_fail "unknown default role"       -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml --set defaultUserRole=root
 if helm template pos charts/hold-desk-backend -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml 2>&1 | grep -q "DEFAULT_USER_ROLE"; then echo "ok   render    local default role reaches the pod"; else echo "FAIL render    local default role"; fail=1; fi
+# Shared kill switch: more than one replica outside local must have it; enabling it renders the store, a one-ConfigMap Role and the env.
+expect_fail "2 replicas in production without the shared kill switch" -f "$A/gke/values.yaml" -f charts/hold-desk-backend/values-production.yaml --set killSwitch.shared.enabled=false
+expect_fail "bad kill switch ConfigMap name" -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml --set killSwitch.shared.enabled=true --set 'killSwitch.shared.configMap=Bad_Name'
+ks="$(helm template pos charts/hold-desk-backend -f "$A/gke/values.yaml" -f charts/hold-desk-backend/values-production.yaml 2>&1)"
+if echo "$ks" | grep -q "KILL_SWITCH_CONFIGMAP" && echo "$ks" | grep -q 'resourceNames: \["hold-desk-killswitch"\]' && echo "$ks" | grep -q "kind: RoleBinding" && ! echo "$ks" | grep -E 'verbs:.*(create|delete|list|watch|update|\*)' >/dev/null; then echo "ok   render    shared kill switch: ConfigMap, Role limited to get/patch on one name, env"; else echo "FAIL render    shared kill switch"; fail=1; fi
+if helm template pos charts/hold-desk-backend -f "$A/local/values.yaml" -f charts/hold-desk-backend/values-local.yaml 2>&1 | grep -q "kind: Role"; then echo "FAIL render    local renders RBAC without the shared kill switch"; fail=1; else echo "ok   render    local has no kill switch RBAC"; fi
 echo "guard-checks: $([ $fail = 0 ] && echo ok || echo FAIL)"
 exit $fail

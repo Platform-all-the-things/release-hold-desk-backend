@@ -1,0 +1,45 @@
+{{- $ks := .Values.killSwitch.shared -}}
+{{- if $ks.enabled }}
+# Shared kill switch state. A helm upgrade keeps whatever tier is engaged instead of resetting it to off.
+{{- $existing := lookup "v1" "ConfigMap" .Release.Namespace $ks.configMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $ks.configMap }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+data:
+  {{- if and $existing $existing.data (hasKey $existing.data "state") }}
+  state: {{ index $existing.data "state" | quote }}
+  {{- else }}
+  state: {{ dict "tier" 0 "name" "off" "reason" nil "by" nil "at" "install" | toJson | quote }}
+  {{- end }}
+---
+# The pods may read and patch this one ConfigMap and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $ks.configMap }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $ks.configMap | quote }}]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $ks.configMap }}
+  labels:
+    {{- include "platform-service.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $ks.configMap }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "platform-service.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
