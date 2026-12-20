@@ -54,13 +54,14 @@ export function createService({
     metrics: m,
     killSwitch: {
       get: () => killSwitch.get(),
+      // Local switch answers at once; the shared one answers after writing the store, so callers await either.
       set(tier, { by, reason }) {
-        const k = killSwitch.set(tier, { by, reason });
-        m.setKillSwitchTier(k.tier);
-        log("kill_switch", { tier: k.name, by, reason: k.reason });
-        return k;
+        const done = (k) => { m.setKillSwitchTier(k.tier); log("kill_switch", { tier: k.name, by, reason: k.reason }); return k; };
+        const r = killSwitch.set(tier, { by, reason });
+        return typeof r?.then === "function" ? r.then(done) : done(r);
       },
     },
+    syncKillSwitchMetric: () => m.setKillSwitchTier(killSwitch.get().tier),   // the shared switch can change without this pod being asked
     audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");

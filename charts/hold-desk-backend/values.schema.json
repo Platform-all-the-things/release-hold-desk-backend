@@ -25,6 +25,18 @@
         }
       }
     },
+    "killSwitch": {
+      "type": "object",
+      "properties": {
+        "shared": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "configMap": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+          }
+        }
+      }
+    },
     "replicaCount": {"type": "integer", "minimum": 0},
     "image": {
       "type": "object",

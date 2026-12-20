@@ -54,6 +54,12 @@ service:
   internal: true
   loadBalancerSourceRanges: []
 
+# One kill switch for all replicas, kept in a ConfigMap the pods poll. Required when replicaCount > 1 outside local.
+killSwitch:
+  shared:
+    enabled: false
+    configMap: hold-desk-killswitch
+
 telemetry:
   otlpEndpoint: ""
 
