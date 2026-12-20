@@ -1,0 +1,43 @@
+name: erp-adapter-contract
+
+on:
+  pull_request:
+    paths:
+      - contract/**
+      - src/erp.mjs
+      - .github/workflows/erp-contract.yml
+  push:
+    branches: [main]
+    paths:
+      - contract/**
+      - src/erp.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  contract-against-mock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Platform-all-the-things/release-erp-mock
+          path: .erp-mock
+          persist-credentials: false
+      - name: Start the mock ERP
+        run: |
+          cd .erp-mock && PORT=18080 node src/server.mjs > ../erp.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fs localhost:18080/healthz >/dev/null 2>&1 && break; sleep 1; done
+      - name: The mock satisfies the ERP adapter contract
+        run: ERP_URL=http://localhost:18080 node --test --test-force-exit contract/erp-adapter.contract.mjs
+      - name: A broken adapter fails the contract (the contract is not vacuous)
+        run: |
+          node -e '
+            require("http").createServer((q,s)=>{s.writeHead(200,{"content-type":"application/json"});s.end(JSON.stringify({items:[]}))}).listen(18081)' &
+          sleep 1
+          if ERP_URL=http://localhost:18081 node --test --test-force-exit contract/erp-adapter.contract.mjs >/dev/null 2>&1; then echo "FAIL: an adapter that returns nothing passed the contract"; exit 1; fi
+          echo "ok   a stub adapter with no holds fails the contract"
