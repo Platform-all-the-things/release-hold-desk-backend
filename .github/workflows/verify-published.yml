@@ -43,11 +43,11 @@ jobs:
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Resolve digests (never verify a tag)
         run: |
-          img=$(docker buildx imagetools inspect "$IMAGE:v$VERSION" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
-          chart=$(docker buildx imagetools inspect "$CHART:$VERSION" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
-          case "$img$chart" in *sha256:*sha256:*) ;; *) echo "no digests"; exit 1 ;; esac
-          echo "IMG_DIGEST=$img" >> "$GITHUB_ENV"; echo "CHART_DIGEST=$chart" >> "$GITHUB_ENV"
-          echo "image $img, chart $chart"
+          imgd=$(docker buildx imagetools inspect "$IMAGE:v$VERSION" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          chartd=$(docker buildx imagetools inspect "$CHART:$VERSION" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          case "$imgd$chartd" in *sha256:*sha256:*) ;; *) echo "no digests"; exit 1 ;; esac
+          echo "IMG_DIGEST=$imgd" >> "$GITHUB_ENV"; echo "CHART_DIGEST=$chartd" >> "$GITHUB_ENV"
+          echo "image $imgd, chart $chartd"
       - name: Image - keyless signature from the publishing workflow at the release tag
         run: |
           ident="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/publish-image.yml@refs/tags/v${VERSION}"
