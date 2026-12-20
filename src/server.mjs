@@ -17,7 +17,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
     return correlationStore.run({ id }, () => handle(req, res));
   });
   async function handle(req, res) {
-    const send = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    const send = (code, body, extra = {}) => { res.writeHead(code, { "content-type": "application/json", ...extra }); res.end(JSON.stringify(body)); };
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
     try {
       if (req.method === "GET" && parts[0] === "healthz") return send(200, { status: "ok" });
@@ -50,7 +50,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
       }
       return send(404, { error: "not found" });
     } catch (e) {
-      return send(e.status || (e instanceof SyntaxError ? 400 : 502), { error: e.message });
+      return send(e.status || (e instanceof SyntaxError ? 400 : 502), { error: e.message }, e.retryAfterSeconds ? { "retry-after": String(e.retryAfterSeconds) } : undefined);
     }
   }
 }
@@ -77,7 +77,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     ? createSharedKillSwitch({ store: k8sConfigMapStore({ name: env.KILL_SWITCH_CONFIGMAP, namespace: env.POD_NAMESPACE || "default" }), initial: env.KILL_SWITCH_TIER || 0, pollMs: Number(env.KILL_SWITCH_POLL_MS || 2000), maxStaleMs: Number(env.KILL_SWITCH_MAX_STALE_MS || 10000) }).start()
     : createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 });
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

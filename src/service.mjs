@@ -6,6 +6,7 @@ import { createKillSwitch } from "./killswitch.mjs";
 import { currentCorrelationId } from "./correlation.mjs";
 import { redactValue, assertNoPii } from "./pii.mjs";
 import { chain, verifyChain } from "./auditchain.mjs";
+import { createRateLimiter, createBreaker } from "./limits.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -15,7 +16,10 @@ export function createService({
   telemetry = createTelemetry({ env: {} }),
   metrics,
   killSwitch = createKillSwitch({ now }),
+  limits = {},                        // { perMinute, burst, breakerThreshold, breakerOpenMs }: per-agent rate limit and circuit breaker, off when unset
 }) {
+  const limiter = createRateLimiter({ perMinute: limits.perMinute, burst: limits.burst, nowMs });
+  const breaker = createBreaker({ threshold: limits.breakerThreshold, openMs: limits.breakerOpenMs, nowMs });
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
   const log = (event, data) => {
@@ -89,10 +93,12 @@ export function createService({
       if (hold.status !== "open") throw httpError(409, "hold is not open");
       if (!stages.includes(hold.stage)) throw httpError(409, `stage ${hold.stage} is not enabled`);
       const agentName = `hold-desk-${hold.stage}`;
+      const taken = limiter.take(agentName);
+      if (!taken.ok) { log("refused", { holdId, reason: "rate_limited", agent: agentName }); throw Object.assign(httpError(429, `rate limit reached for ${agentName}; retry in ${taken.retryAfterSeconds}s`), { retryAfterSeconds: taken.retryAfterSeconds }); }
       const { degraded: _degraded, ...out } = await telemetry.withSpan(`invoke_agent ${agentName}`, {
         attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agentName, "holddesk.stage": hold.stage },
       }, async (span) => {
-        const r = await agent.recommend({ holdId, stage: hold.stage });
+        const r = await breaker.run(agentName, () => agent.recommend({ holdId, stage: hold.stage }));
         if (r.degraded) span.setError(r.degraded);   // the model path failed and the agent fell back to escalate
         return r;
       });
