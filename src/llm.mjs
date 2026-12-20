@@ -10,6 +10,7 @@ import { validateRecommendation, stubAgent } from "./agent.mjs";
 import { createTelemetry, KIND } from "./telemetry.mjs";
 import { gatherContext } from "./skills.mjs";
 import { correlationHeaders } from "./correlation.mjs";
+import { buildGuardedUserPrompt, validateStrictOutputSchema } from "./prompt_guard.mjs";
 
 // Models often wrap JSON in a code fence or add a sentence around it. Accept those, nothing looser.
 export function parseModelJson(text) {
@@ -54,8 +55,9 @@ export function llmAgent({ mcp, llm, skills, rules = stubAgent(mcp) }) {
       let floor;
       try {
         floor = await rules.recommend({ holdId, stage });
-        const raw = await llm.complete(system, `Hold to review: ${holdId}\nERP data (read through the tool server):\n${JSON.stringify(await gatherContext(skill, mcp, holdId))}`);
-        const out = validateRecommendation(parseModelJson(raw));
+        const { prompt: userPrompt } = buildGuardedUserPrompt(holdId, await gatherContext(skill, mcp, holdId));
+        const raw = await llm.complete(system, userPrompt);
+        const out = validateRecommendation(validateStrictOutputSchema(parseModelJson(raw)));
         if (out.recommendation === "release" && floor.recommendation === "keep_hold") {
           return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say keep hold. Escalated. Model said: ${out.rationale}`.slice(0, 2000) };
         }
