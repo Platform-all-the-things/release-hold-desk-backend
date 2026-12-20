@@ -53,6 +53,7 @@ jobs:
       - name: Sign, attest, verify, refuse
         run: |
           dig() { curl -fsSI -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json' "http://localhost:5000/v2/hold-desk/$1/manifests/ci" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}'; }
-          export IMAGE_A="localhost:5000/hold-desk/backend@$(dig backend)" IMAGE_B="localhost:5000/hold-desk/unsigned@$(dig unsigned)"
+          digest_a="$(dig backend)"; digest_b="$(dig unsigned)"
+          export IMAGE_A="localhost:5000/hold-desk/backend@${digest_a}" IMAGE_B="localhost:5000/hold-desk/unsigned@${digest_b}"
           export COSIGN="$RUNNER_TEMP/bin/cosign" SYFT="$RUNNER_TEMP/bin/syft" AI_BOM="$PWD/deploy/bom/ai-bom.cdx.json"
           scripts/sign-verify-test.sh
