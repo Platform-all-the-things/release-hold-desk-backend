@@ -2,6 +2,8 @@ import http from "node:http";
 import { createService } from "./service.mjs";
 import { httpAgent, stubAgent, mcpClient } from "./agent.mjs";
 import { erpClient } from "./erp.mjs";
+import { llmAgent, litellmClient } from "./llm.mjs";
+import { readFileSync } from "node:fs";
 
 export function createServer(service) {
   return http.createServer(async (req, res) => {
@@ -28,10 +30,21 @@ export function createServer(service) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const env = process.env;
+  const stages = (env.STAGES || "credit,pricing").split(",").map((x) => x.trim()).filter(Boolean);
   const erp = erpClient(env.ERP_URL || "http://erp-mock:8080");
-  const agent = env.AGENT_URL ? httpAgent(env.AGENT_URL) : stubAgent(mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080"));
+  const mcp = mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080");
+  // AGENT_MODE: stub (rules only, default) | llm (LiteLLM route + skill prompts) | http (external agent at AGENT_URL, e.g. kagent)
+  const mode = env.AGENT_URL ? "http" : env.AGENT_MODE || "stub";
+  let agent;
+  if (mode === "http") agent = httpAgent(env.AGENT_URL);
+  else if (mode === "llm") {
+    // SKILL_PROMPTS_DIR holds <stage>.md files, mounted from the skill registry.
+    const dir = env.SKILL_PROMPTS_DIR || "/skills";
+    const prompts = Object.fromEntries(stages.map((st) => [st, readFileSync(`${dir}/${st}.md`, "utf8")]));
+    agent = llmAgent({ mcp, prompts, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default" }) });
+  } else agent = stubAgent(mcp);
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp }));
-  server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: env.AGENT_URL ? "http" : "stub" })));
+  const server = createServer(createService({ agent, erp, stages }));
+  server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(() => process.exit(0)));
 }

@@ -5,17 +5,28 @@ const customers = {
   "C-1004": { id: "C-1004", creditLimit: 60000, openExposure: 59500, riskTier: "D", overdueCount: 1, overdueAmount: 59500 },
   "C-1005": { id: "C-1005", creditLimit: 50000, openExposure: 48000, riskTier: "B", overdueCount: 0, overdueAmount: 0 },
 };
-const orders = { "SO-1": { total: 30000, currency: "USD" }, "SO-2": { total: 18000, currency: "USD" }, "SO-4": { total: 12000, currency: "USD" }, "SO-5": { total: 9000, currency: "USD" } };
+const orders = { "SO-1": { total: 30000, currency: "USD" }, "SO-2": { total: 18000, currency: "USD" }, "SO-4": { total: 12000, currency: "USD" }, "SO-5": { total: 9000, currency: "USD" },
+  "SO-6": { total: 15000, currency: "USD", discountPct: 8, discountLimitPct: 10 },
+  "SO-7": { total: 22000, currency: "USD", discountPct: 13, discountLimitPct: 10 },
+  "SO-8": { total: 7000, currency: "USD", discountPct: 25, discountLimitPct: 10 },
+  "SO-9": { total: 1000, currency: "USD" } };
 export function fakes() {
   const holds = {
     "H-1": { id: "H-1", orderId: "SO-1", customerId: "C-1001", stage: "credit", status: "open", notes: [] },
     "H-2": { id: "H-2", orderId: "SO-2", customerId: "C-1002", stage: "credit", status: "open", notes: [] },
     "H-4": { id: "H-4", orderId: "SO-4", customerId: "C-1004", stage: "credit", status: "open", notes: [] },
     "H-5": { id: "H-5", orderId: "SO-5", customerId: "C-1005", stage: "credit", status: "open", notes: [] },
+    "H-6": { id: "H-6", orderId: "SO-6", customerId: "C-1001", stage: "pricing", status: "open", notes: [] },
+    "H-7": { id: "H-7", orderId: "SO-7", customerId: "C-1001", stage: "pricing", status: "open", notes: [] },
+    "H-8": { id: "H-8", orderId: "SO-8", customerId: "C-1001", stage: "pricing", status: "open", notes: [] },
+    "H-9": { id: "H-9", orderId: "SO-9", customerId: "C-1001", stage: "pricing", status: "open", notes: [] },
   };
   const erp = {
     async get(p) {
-      if (p.startsWith("/v1/holds?")) return { items: Object.values(holds).filter((h) => h.status === "open") };
+      if (p.startsWith("/v1/holds?")) {
+        const st = new URL(p, "http://x").searchParams.get("stage");
+        return { items: Object.values(holds).filter((h) => h.status === "open" && (!st || h.stage === st)) };
+      }
       const m = p.match(/^\/v1\/holds\/(.+)$/);
       if (m && holds[m[1]]) return holds[m[1]];
       throw new Error(`ERP GET ${p} -> 404`);

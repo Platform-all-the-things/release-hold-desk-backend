@@ -1,6 +1,6 @@
 // Core workflow. Rule: an agent recommendation never releases a hold. Only approve() does,
 // and only for a recorded recommendation, by a named person.
-export function createService({ agent, erp, stage = "credit", now = () => new Date().toISOString() }) {
+export function createService({ agent, erp, stages = ["credit"], now = () => new Date().toISOString() }) {
   const recs = new Map();   // holdId -> recommendation record
   const audit = [];
   const log = (event, data) => audit.push({ at: now(), event, ...data });
@@ -8,12 +8,13 @@ export function createService({ agent, erp, stage = "credit", now = () => new Da
   return {
     audit: () => audit.slice(),
     async listHolds() {
-      const { items } = await erp.get(`/v1/holds?status=open&stage=${stage}`);
-      return items.map((h) => ({ ...h, recommendation: recs.get(h.id) || null }));
+      const lists = await Promise.all(stages.map((st) => erp.get(`/v1/holds?status=open&stage=${encodeURIComponent(st)}`)));
+      return lists.flatMap((l) => l.items).map((h) => ({ ...h, recommendation: recs.get(h.id) || null }));
     },
     async recommend(holdId) {
       const hold = await erp.get(`/v1/holds/${encodeURIComponent(holdId)}`);
       if (hold.status !== "open") throw httpError(409, "hold is not open");
+      if (!stages.includes(hold.stage)) throw httpError(409, `stage ${hold.stage} is not enabled`);
       const out = await agent.recommend({ holdId, stage: hold.stage });
       const rec = { ...out, holdId, at: now(), decision: null };
       recs.set(holdId, rec);
