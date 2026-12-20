@@ -39,6 +39,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
         return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
+      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "verify") return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2])));
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
