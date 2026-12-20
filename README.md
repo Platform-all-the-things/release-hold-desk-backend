@@ -43,3 +43,11 @@ CI runs unit tests, a native amd64 and arm64 image build with a smoke run, the g
 | `http` | Calls an external agent at `AGENT_URL` (for example kagent) using `POST /v1/recommend` |
 
 The chart does not install LiteLLM or mount skill prompts yet, so `llm` mode is not deployable from this chart alone.
+
+## Telemetry
+
+Follows `docs/telemetry-contract.md` in foundation-observability.
+
+- **Resource attributes:** `service.name`, `service.version`, `deployment.environment.name`, `org.profile`, `org.owner` and `org.repo` come from `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which the `platform-service` chart sets. Traces are exported as OTLP/HTTP JSON to `OTEL_EXPORTER_OTLP_ENDPOINT` (`telemetry.otlpEndpoint` in the chart). With no endpoint nothing is exported. The exporter is a small zero-dependency module (`src/telemetry.mjs`, the same file in every Hold Desk service).
+- **Agent run traces:** `invoke_agent hold-desk-<stage>` (`gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`), with child spans `chat <route>` (`gen_ai.request.model` is the route name) and `execute_tool <tool>` (`gen_ai.tool.name`). The run span is an error when the model path failed and the agent fell back to escalate. The trace context also goes to the MCP server and the ERP.
+- **Metrics at `/metrics`** (pods are annotated for scraping): `holddesk_recommendations_total{stage}`, `holddesk_pending_approvals`, `holddesk_approval_decisions_total{decision}` (`approved`, `rejected`, `expired`), `holddesk_approval_wait_seconds` and `holddesk_unapproved_release_attempts_total`. The last one counts an approval attempted without a valid approval (no identity, no recommendation, already decided, expired, or missing the required comment) and must stay 0 in normal use. `APPROVAL_TTL_SECONDS` (default 0, off) makes pending recommendations expire.

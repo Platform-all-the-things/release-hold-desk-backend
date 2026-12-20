@@ -1,0 +1,35 @@
+// Prometheus metrics for the approval workflow (foundation-observability docs/telemetry-contract.md, "Hold Desk backend").
+const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+const lab = (o) => { const e = Object.entries(o); return e.length ? `{${e.map(([k, v]) => `${k}="${esc(v)}"`).join(",")}}` : ""; };
+
+export function createMetrics({ pending = () => 0 } = {}) {
+  const recommendations = new Map();          // stage -> count
+  const decisions = { approved: 0, rejected: 0, expired: 0 };
+  let unapprovedReleaseAttempts = 0;
+  const buckets = [1, 5, 15, 60, 300, 900, 3600, 14400, 86400];
+  const wait = { counts: buckets.map(() => 0), sum: 0, count: 0 };
+
+  return {
+    recommended: (stage) => recommendations.set(stage, (recommendations.get(stage) || 0) + 1),
+    decided(decision, waitSeconds) {
+      decisions[decision] += 1;
+      wait.sum += waitSeconds; wait.count += 1;
+      buckets.forEach((b, i) => { if (waitSeconds <= b) wait.counts[i] += 1; });
+    },
+    // A release was requested without a valid approval (no identity, no recommendation, already decided, expired). Must stay 0 in normal use.
+    unapprovedReleaseAttempt: () => { unapprovedReleaseAttempts += 1; },
+    render() {
+      const out = [];
+      out.push("# HELP holddesk_recommendations_total Recommendations the agent produced", "# TYPE holddesk_recommendations_total counter");
+      for (const [stage, n] of recommendations) out.push(`holddesk_recommendations_total${lab({ stage })} ${n}`);
+      out.push("# HELP holddesk_pending_approvals Recommendations waiting for a human", "# TYPE holddesk_pending_approvals gauge", `holddesk_pending_approvals ${pending()}`);
+      out.push("# HELP holddesk_approval_decisions_total Decisions by outcome", "# TYPE holddesk_approval_decisions_total counter");
+      for (const [d, n] of Object.entries(decisions)) out.push(`holddesk_approval_decisions_total${lab({ decision: d })} ${n}`);
+      out.push("# HELP holddesk_approval_wait_seconds Time from recommendation to decision", "# TYPE holddesk_approval_wait_seconds histogram");
+      buckets.forEach((b, i) => out.push(`holddesk_approval_wait_seconds_bucket${lab({ le: b })} ${wait.counts[i]}`));
+      out.push(`holddesk_approval_wait_seconds_bucket${lab({ le: "+Inf" })} ${wait.count}`, `holddesk_approval_wait_seconds_sum ${wait.sum}`, `holddesk_approval_wait_seconds_count ${wait.count}`);
+      out.push("# HELP holddesk_unapproved_release_attempts_total Release calls without an approval. Must stay 0", "# TYPE holddesk_unapproved_release_attempts_total counter", `holddesk_unapproved_release_attempts_total ${unapprovedReleaseAttempts}`);
+      return out.join("\n") + "\n";
+    },
+  };
+}

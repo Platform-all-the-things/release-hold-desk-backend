@@ -1,8 +1,9 @@
-export function erpClient(baseUrl, fetchImpl = fetch) {
+// extraHeaders() is called per request; the server passes telemetry.traceHeaders so the ERP joins the trace.
+export function erpClient(baseUrl, fetchImpl = fetch, extraHeaders = () => ({})) {
   async function call(method, path, body) {
     const r = await fetchImpl(baseUrl + path, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...extraHeaders() },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(5000),
     });
