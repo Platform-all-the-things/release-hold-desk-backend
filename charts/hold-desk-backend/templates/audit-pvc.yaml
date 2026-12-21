@@ -1,0 +1,15 @@
+{{- if .Values.audit.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-audit
+  labels:
+    org.profile: {{ .Values.global.org.profile }}
+    org.owner: {{ .Values.global.org.owner }}
+    org.repo: {{ .Values.global.org.repo }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.audit.persistence.size }}
+{{- end }}

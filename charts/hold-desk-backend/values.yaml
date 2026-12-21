@@ -60,6 +60,24 @@ killSwitch:
     enabled: false
     configMap: hold-desk-killswitch
 
+# Who may approve a release. enforce = the gateway-set groups must include approverGroup and the user must be on the allowlist
+# (when it is not empty). off is for the local environment only. Outside local, gatewaySecret.existingSecret is required: the
+# gateway sends it as x-gateway-secret, and requests without it cannot set an identity.
+authz:
+  mode: enforce
+  approverGroup: approver
+  allowlist: []
+  gatewaySecret:
+    existingSecret: ""
+    key: gateway-secret
+
+# Durable, hash-chained audit trail on a volume. The chain is verified at startup. One replica only; several replicas need
+# the shared database store (tracked, not built).
+audit:
+  persistence:
+    enabled: false
+    size: 1Gi
+
 telemetry:
   otlpEndpoint: ""
 

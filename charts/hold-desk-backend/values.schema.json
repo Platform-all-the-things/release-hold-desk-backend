@@ -25,6 +25,19 @@
         }
       }
     },
+    "authz": {
+      "type": "object",
+      "properties": {
+        "mode": {"type": "string", "enum": ["enforce", "off"]},
+        "approverGroup": {"type": "string", "minLength": 1},
+        "allowlist": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "gatewaySecret": {"type": "object", "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}}
+      }
+    },
+    "audit": {
+      "type": "object",
+      "properties": {"persistence": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "size": {"type": "string"}}}}
+    },
     "killSwitch": {
       "type": "object",
       "properties": {

@@ -9,8 +9,10 @@ import { createKillSwitch } from "./killswitch.mjs";
 import { createSharedKillSwitch, k8sConfigMapStore } from "./killswitch-shared.mjs";
 import { correlationStore, correlationId, correlationHeaders } from "./correlation.mjs";
 import { callerStore, roleFromGroups } from "./caller.mjs";
+import { authzFromEnv } from "./authz.mjs";
+import { fileAuditStore } from "./auditstore.mjs";
 
-export function createServer(service, { switchGroup = "platform-security", defaultRole = "" } = {}) {
+export function createServer(service, { switchGroup = "platform-security", defaultRole = "", authz } = {}) {
   return http.createServer((req, res) => {
     const id = correlationId(req.headers["x-correlation-id"]);
     res.setHeader("x-correlation-id", id);
@@ -45,8 +47,10 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 16384) return send(413, { error: "too large" }); }
         const body = raw ? JSON.parse(raw) : {};
-        // Approver identity comes from the gateway-set header. Real SSO replaces this at the staging tier.
-        return send(200, await service.decide(parts[2], { ...body, by: req.headers["x-forwarded-user"] }));
+        // Identity and groups come from headers the gateway sets after SSO. With GATEWAY_SHARED_SECRET set, a request that
+        // does not carry the gateway's secret is refused, so the headers cannot be forged by calling the pod directly.
+        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
+        return send(200, await service.decide(parts[2], { ...body, by: req.headers["x-forwarded-user"], groups: req.headers["x-forwarded-groups"] }));
       }
       return send(404, { error: "not found" });
     } catch (e) {
@@ -77,7 +81,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     ? createSharedKillSwitch({ store: k8sConfigMapStore({ name: env.KILL_SWITCH_CONFIGMAP, namespace: env.POD_NAMESPACE || "default" }), initial: env.KILL_SWITCH_TIER || 0, pollMs: Number(env.KILL_SWITCH_POLL_MS || 2000), maxStaleMs: Number(env.KILL_SWITCH_MAX_STALE_MS || 10000) }).start()
     : createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 });
   const port = Number(env.PORT || 8080);
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "" });
+  const authz = authzFromEnv(env);
+  const auditStore = env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

@@ -7,6 +7,7 @@ import { currentCorrelationId } from "./correlation.mjs";
 import { redactValue, assertNoPii } from "./pii.mjs";
 import { chain, verifyChain } from "./auditchain.mjs";
 import { createRateLimiter, createBreaker } from "./limits.mjs";
+import { createAuthz } from "./authz.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -16,12 +17,14 @@ export function createService({
   telemetry = createTelemetry({ env: {} }),
   metrics,
   killSwitch = createKillSwitch({ now }),
+  authz = createAuthz({ mode: "off" }),   // who may approve; the server passes the enforcing one
+  auditStore,                         // optional durable store ({ load, append }); the in-memory trail is seeded from it
   limits = {},                        // { perMinute, burst, breakerThreshold, breakerOpenMs }: per-agent rate limit and circuit breaker, off when unset
 }) {
   const limiter = createRateLimiter({ perMinute: limits.perMinute, burst: limits.burst, nowMs });
   const breaker = createBreaker({ threshold: limits.breakerThreshold, openMs: limits.breakerOpenMs, nowMs });
   const recs = new Map();   // holdId -> recommendation record
-  const audit = [];
+  const audit = auditStore ? auditStore.load() : [];
   const log = (event, data) => {
     const { value: safeData, types } = redactValue(data);
     const entry = {
@@ -32,7 +35,9 @@ export function createService({
       ...(types.length > 0 ? { piiRedacted: types } : {}),
     };
     assertNoPii(entry, "audit log");
-    audit.push(chain(entry, audit[audit.length - 1]));
+    const chained = chain(entry, audit[audit.length - 1]);
+    auditStore?.append(chained);   // persist first: a failed write throws and the action does not proceed
+    audit.push(chained);
   };
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
@@ -109,10 +114,12 @@ export function createService({
       await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/notes`, { author: "hold-desk-backend", text: `Recommendation: ${out.recommendation}. ${out.rationale}` }).catch(() => {});
       return rec;
     },
-    async decide(holdId, { decision, by, comment }) {
+    async decide(holdId, { decision, by, comment, groups }) {
       guard(decision === "approve" ? "release" : "decide");
       sweep();
       if (!by) throw refuseRelease(decision, 401, "approver identity is required");
+      const auth = authz.canApprove({ by, groups });
+      if (!auth.ok) { log("refused", { holdId, reason: "approver_not_authorized", by, decision }); throw refuseRelease(decision, auth.status, auth.message); }
       if (!["approve", "reject"].includes(decision)) throw httpError(400, "decision must be approve or reject");
       const rec = recs.get(holdId);
       if (!rec) throw refuseRelease(decision, 409, "no recommendation recorded for this hold; request one first");

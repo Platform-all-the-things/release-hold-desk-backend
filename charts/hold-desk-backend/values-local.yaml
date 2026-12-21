@@ -2,3 +2,8 @@ global:
   environment: local
 # Nothing in front of the backend sets the caller's groups locally.
 defaultUserRole: approver
+authz:
+  mode: "off"        # the demo UI sends no groups; local only, staging and production refuse this
+audit:
+  persistence:
+    enabled: false
