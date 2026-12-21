@@ -1,0 +1,16 @@
+name: security-scan
+
+# Secret and code scanning from the shared workflow in governance-org (pinned by commit).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    uses: Platform-all-the-things/governance-org/.github/workflows/security-scan.yml@d8b90acaf1b051f4b9ceb308b50835f39def1e09
+    with:
+      run-semgrep: "true"
