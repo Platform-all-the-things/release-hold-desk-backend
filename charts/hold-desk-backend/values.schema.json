@@ -36,7 +36,7 @@
     },
     "audit": {
       "type": "object",
-      "properties": {"persistence": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "size": {"type": "string"}}}}
+      "properties": {"database": {"type": "object", "properties": {"existingSecret": {"type": "string"}, "key": {"type": "string", "minLength": 1}}}, "persistence": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "size": {"type": "string"}}}}
     },
     "killSwitch": {
       "type": "object",

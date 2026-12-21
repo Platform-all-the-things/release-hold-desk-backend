@@ -71,9 +71,13 @@ authz:
     existingSecret: ""
     key: gateway-secret
 
-# Durable, hash-chained audit trail on a volume. The chain is verified at startup. One replica only; several replicas need
-# the shared database store (tracked, not built).
+# Durable, hash-chained audit trail. Either on a volume (one replica; the chain is verified at startup) or in the shared
+# PostgreSQL (any number of replicas; each pod writes its own chain, GET /api/audit/stored verifies all of them). With the
+# database store an approval is refused when the record cannot be written. existingSecret holds the connection URL under key.
 audit:
+  database:
+    existingSecret: ""
+    key: database-url
   persistence:
     enabled: false
     size: 1Gi

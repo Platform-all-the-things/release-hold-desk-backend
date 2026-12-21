@@ -8,3 +8,6 @@ authz:
   mode: enforce
   gatewaySecret:
     existingSecret: hold-desk-gateway   # Secret with key gateway-secret, created by the platform, shared with the gateway
+audit:
+  database:
+    existingSecret: hold-desk-audit-db   # Secret with key database-url (managed Postgres through the cloud adapter)
