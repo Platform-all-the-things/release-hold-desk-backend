@@ -9,4 +9,18 @@
 {{- if ne .Values.global.environment "local" -}}{{- fail "defaultUserRole is for the local environment only: staging and production must get the caller's role from the gateway" -}}{{- end -}}
 {{- $_ := set .Values "env" (append (.Values.env | default list) (dict "name" "DEFAULT_USER_ROLE" "value" .Values.defaultUserRole)) -}}
 {{- end -}}
+{{- $az := .Values.authz -}}
+{{- if and (eq $az.mode "off") (ne .Values.global.environment "local") -}}{{- fail "authz.mode=off is for the local environment only: staging and production must enforce the approver role" -}}{{- end -}}
+{{- if and (ne .Values.global.environment "local") (not $az.gatewaySecret.existingSecret) -}}{{- fail "authz.gatewaySecret.existingSecret is required outside local: without it the identity headers can be forged by calling the pod directly" -}}{{- end -}}
+{{- $_ := set .Values "env" (concat (.Values.env | default list) (list (dict "name" "AUTHZ_MODE" "value" $az.mode) (dict "name" "APPROVER_GROUP" "value" $az.approverGroup) (dict "name" "APPROVER_ALLOWLIST" "value" (join "," $az.allowlist)))) -}}
+{{- if $az.gatewaySecret.existingSecret -}}
+{{- $_ := set .Values "env" (append .Values.env (dict "name" "GATEWAY_SHARED_SECRET" "valueFrom" (dict "secretKeyRef" (dict "name" $az.gatewaySecret.existingSecret "key" $az.gatewaySecret.key)))) -}}
+{{- end -}}
+{{- $au := .Values.audit.persistence -}}
+{{- if $au.enabled -}}
+{{- if gt (int .Values.replicaCount) 1 -}}{{- fail "audit.persistence.enabled needs replicaCount 1: replicas would each write their own chain to one file. Several replicas need the shared database audit store (not built yet)." -}}{{- end -}}
+{{- $_ := set .Values "env" (append .Values.env (dict "name" "AUDIT_FILE" "value" "/audit/audit.jsonl")) -}}
+{{- $_ := set .Values "extraVolumes" (append (.Values.extraVolumes | default list) (dict "name" "audit" "persistentVolumeClaim" (dict "claimName" (printf "%s-audit" .Release.Name)))) -}}
+{{- $_ := set .Values "extraVolumeMounts" (append (.Values.extraVolumeMounts | default list) (dict "name" "audit" "mountPath" "/audit")) -}}
+{{- end -}}
 {{ include "platform-service.deployment" . }}
