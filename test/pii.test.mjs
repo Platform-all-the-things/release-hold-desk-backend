@@ -100,14 +100,15 @@ test("service audit log redacts PII before persisting audit entries", async () =
   });
 
   const entries = service.audit();
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 4);   // recommended, release_requested, decided, kill_switch
   assert.equal(findPii(entries).length, 0, "Audit trail must not contain unredacted PII");
   assert.equal(entries[1].by, "[REDACTED:EMAIL]");
-  assert.deepEqual(entries[1].piiRedacted, ["email"]);
   assert.equal(entries[2].by, "[REDACTED:EMAIL]");
-  assert.match(entries[2].reason, /\[REDACTED:ACCOUNT\]/);
-  assert.match(entries[2].reason, /\[REDACTED:PHONE\]/);
-  assert.deepEqual(entries[2].piiRedacted, ["account", "email", "phone"]);
+  assert.deepEqual(entries[2].piiRedacted, ["email"]);
+  assert.equal(entries[3].by, "[REDACTED:EMAIL]");
+  assert.match(entries[3].reason, /\[REDACTED:ACCOUNT\]/);
+  assert.match(entries[3].reason, /\[REDACTED:PHONE\]/);
+  assert.deepEqual(entries[3].piiRedacted, ["account", "email", "phone"]);
 });
 
 test("negative: unredacted PII in Hold Desk fixtures fails assertNoPii check loudly", () => {

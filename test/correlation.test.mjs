@@ -20,9 +20,9 @@ test("a well formed x-correlation-id is kept, echoed and written on every audit 
     assert.equal(r.headers.get("x-correlation-id"), "req-abc-12345");
     await fetch(`${base}/api/holds/H-1/decision`, { method: "POST", body: JSON.stringify({ decision: "approve" }), headers: { "x-forwarded-user": "kb", "x-correlation-id": "req-def-67890" } });
     const all = service.audit();
-    assert.deepEqual(all.map((a) => [a.event, a.correlationId]), [["recommended", "req-abc-12345"], ["decided", "req-def-67890"]]);
+    assert.deepEqual(all.map((a) => [a.event, a.correlationId]), [["recommended", "req-abc-12345"], ["release_requested", "req-def-67890"], ["decided", "req-def-67890"]]);
     const one = await (await fetch(`${base}/api/audit?correlationId=req-def-67890`)).json();
-    assert.deepEqual(one.items.map((a) => a.event), ["decided"]);
+    assert.deepEqual(one.items.map((a) => a.event), ["release_requested", "decided"]);
   });
 });
 test("without a header an id is generated, and it differs per request", async () => {
