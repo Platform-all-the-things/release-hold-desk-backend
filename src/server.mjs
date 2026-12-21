@@ -11,6 +11,7 @@ import { correlationStore, correlationId, correlationHeaders } from "./correlati
 import { callerStore, roleFromGroups } from "./caller.mjs";
 import { authzFromEnv } from "./authz.mjs";
 import { fileAuditStore } from "./auditstore.mjs";
+import { pgAuditStoreFromUrl } from "./auditstore-pg.mjs";
 
 export function createServer(service, { switchGroup = "platform-security", defaultRole = "", authz } = {}) {
   return http.createServer((req, res) => {
@@ -41,6 +42,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
         return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
+      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "stored") return send(200, await service.verifyStoredAudit());
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "verify") return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2])));
@@ -82,7 +84,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     : createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 });
   const port = Number(env.PORT || 8080);
   const authz = authzFromEnv(env);
-  const auditStore = env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;
+  // AUDIT_DATABASE_URL = shared Postgres store (several replicas); AUDIT_FILE = one replica on a volume.
+  const writer = `${env.POD_NAME || env.HOSTNAME || "local"}-${Date.now()}`;
+  const auditStore = env.AUDIT_DATABASE_URL ? await pgAuditStoreFromUrl(env.AUDIT_DATABASE_URL, writer) : env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;
   const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));

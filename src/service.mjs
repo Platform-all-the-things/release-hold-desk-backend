@@ -39,6 +39,7 @@ export function createService({
     auditStore?.append(chained);   // persist first: a failed write throws and the action does not proceed
     audit.push(chained);
   };
+  const durable = async () => { await auditStore?.flush?.(); };   // wait until the trail so far is stored; throws if it cannot be
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
 
@@ -85,6 +86,7 @@ export function createService({
     },
     syncKillSwitchMetric: () => m.setKillSwitchTier(killSwitch.get().tier),   // the shared switch can change without this pod being asked
     verifyAudit: (anchor) => verifyChain(audit, { anchor }),
+    verifyStoredAudit: async () => (auditStore?.verifyStored ? auditStore.verifyStored() : { ok: true, writers: [], note: "no shared audit store configured" }),
     audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");
@@ -111,6 +113,7 @@ export function createService({
       recs.set(holdId, rec);
       m.recommended(hold.stage);
       log("recommended", { holdId, recommendation: out.recommendation });
+      await durable();
       await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/notes`, { author: "hold-desk-backend", text: `Recommendation: ${out.recommendation}. ${out.rationale}` }).catch(() => {});
       return rec;
     },
@@ -126,11 +129,14 @@ export function createService({
       if (rec.decision) throw refuseRelease(decision, 409, rec.decision.decision === "expired" ? "recommendation expired; request a new one" : "hold already decided");
       if (decision === "approve") {
         if (rec.recommendation !== "release" && !comment) throw refuseRelease(decision, 400, "approving against the recommendation needs a comment");
+        log("release_requested", { holdId, by });
+        await durable();   // no release without a stored record of who asked for it
         await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/release`, { releasedBy: by, reason: comment || rec.rationale });
       }
       rec.decision = { decision, by, comment: comment || null, at: now() };
       m.decided(decision === "approve" ? "approved" : "rejected", waitSeconds(rec));
       log("decided", { holdId, decision, by, agentRecommended: rec.recommendation });
+      await durable();
       return rec;
     },
   };

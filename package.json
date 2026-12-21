@@ -4,10 +4,15 @@
   "private": true,
   "description": "Hold Desk backend: asks the agent for a recommendation, records it, and releases a hold in the ERP only after a person approves.",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test --test-force-exit \"test/*.test.mjs\""
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "dependencies": {
+    "pg": "8.23.1"
+  }
 }

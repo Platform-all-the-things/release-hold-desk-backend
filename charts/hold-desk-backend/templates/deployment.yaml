@@ -16,9 +16,14 @@
 {{- if $az.gatewaySecret.existingSecret -}}
 {{- $_ := set .Values "env" (append .Values.env (dict "name" "GATEWAY_SHARED_SECRET" "valueFrom" (dict "secretKeyRef" (dict "name" $az.gatewaySecret.existingSecret "key" $az.gatewaySecret.key)))) -}}
 {{- end -}}
+{{- $db := .Values.audit.database -}}
+{{- if and $db.existingSecret .Values.audit.persistence.enabled -}}{{- fail "audit.database and audit.persistence are alternatives: choose the shared database store or the volume file, not both" -}}{{- end -}}
+{{- if $db.existingSecret -}}
+{{- $_ := set .Values "env" (concat .Values.env (list (dict "name" "AUDIT_DATABASE_URL" "valueFrom" (dict "secretKeyRef" (dict "name" $db.existingSecret "key" $db.key))) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name"))))) -}}
+{{- end -}}
 {{- $au := .Values.audit.persistence -}}
 {{- if $au.enabled -}}
-{{- if gt (int .Values.replicaCount) 1 -}}{{- fail "audit.persistence.enabled needs replicaCount 1: replicas would each write their own chain to one file. Several replicas need the shared database audit store (not built yet)." -}}{{- end -}}
+{{- if gt (int .Values.replicaCount) 1 -}}{{- fail "audit.persistence.enabled needs replicaCount 1: replicas would each write their own chain to one file. Several replicas use audit.database (shared Postgres store) instead." -}}{{- end -}}
 {{- $_ := set .Values "env" (append .Values.env (dict "name" "AUDIT_FILE" "value" "/audit/audit.jsonl")) -}}
 {{- $_ := set .Values "extraVolumes" (append (.Values.extraVolumes | default list) (dict "name" "audit" "persistentVolumeClaim" (dict "claimName" (printf "%s-audit" .Release.Name)))) -}}
 {{- $_ := set .Values "extraVolumeMounts" (append (.Values.extraVolumeMounts | default list) (dict "name" "audit" "mountPath" "/audit")) -}}

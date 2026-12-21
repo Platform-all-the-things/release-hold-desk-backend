@@ -17,7 +17,29 @@ jobs:
         with:
           persist-credentials: false
       - run: apk add --no-cache bash gawk
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+
+  audit-postgres:
+    # The shared audit store against a real PostgreSQL 17 (service container, pinned by digest).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit store tests against Postgres
+        env:
+          PG_TEST_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+        run: node --test --test-force-exit test/auditstore-pg.test.mjs
 
   image:
     # Native build and smoke run on both architectures (no emulation, nothing pushed).
