@@ -5,7 +5,7 @@ import { timingSafeEqual } from "node:crypto";
 
 const list = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
 
-export function createAuthz({ mode = "enforce", approverGroup = "approver", allowlist = [], gatewaySecret = "" } = {}) {
+export function createAuthz({ mode = "enforce", approverGroup = "approver", allowlist = [], gatewaySecret = "", auditGroup = "auditor" } = {}) {
   if (!["enforce", "off"].includes(mode)) throw new Error(`AUTHZ_MODE must be enforce or off, got ${mode}`);
   const allowed = new Set(allowlist.map((u) => u.toLowerCase()));
   const secret = Buffer.from(gatewaySecret);
@@ -25,6 +25,13 @@ export function createAuthz({ mode = "enforce", approverGroup = "approver", allo
       if (allowed.size && !allowed.has(String(by).toLowerCase())) return { ok: false, status: 403, message: "this user is not on the approver allowlist" };
       return { ok: true };
     },
+    // May this caller export the whole audit trail? Needs an identity and the audit group (no allowlist: reading is not approving).
+    canExportAudit({ by, groups }) {
+      if (!by) return { ok: false, status: 401, message: "identity is required to export the audit trail" };
+      if (mode === "off") return { ok: true };
+      if (!list(groups).map((g) => g.toLowerCase()).includes(auditGroup.toLowerCase())) return { ok: false, status: 403, message: `exporting the audit trail needs the ${auditGroup} group` };
+      return { ok: true };
+    },
   };
 }
-export const authzFromEnv = (env) => createAuthz({ mode: env.AUTHZ_MODE || "enforce", approverGroup: env.APPROVER_GROUP || "approver", allowlist: list(env.APPROVER_ALLOWLIST), gatewaySecret: env.GATEWAY_SHARED_SECRET || "" });
+export const authzFromEnv = (env) => createAuthz({ mode: env.AUTHZ_MODE || "enforce", approverGroup: env.APPROVER_GROUP || "approver", allowlist: list(env.APPROVER_ALLOWLIST), gatewaySecret: env.GATEWAY_SHARED_SECRET || "", auditGroup: env.AUDIT_EXPORT_GROUP || "auditor" });

@@ -43,6 +43,19 @@ export function pgAuditStore({ pool, writer }) {
       const writers = [...byWriter].map(([w, entries]) => ({ writer: w, ...verifyChain(entries) }));
       return { ok: writers.every((w) => w.ok), writers };
     },
+    // Every stored entry of every writer, in order: [{ writer, entry }].
+    async exportAll() {
+      const { rows } = await pool.query("SELECT writer, entry FROM audit_entries ORDER BY writer, seq");
+      return rows.map((r) => ({ writer: r.writer, entry: typeof r.entry === "string" ? JSON.parse(r.entry) : r.entry }));
+    },
+    // Retention: delete whole chains whose newest entry is older than `days`. Only complete chains of other (finished) writers
+    // go, never part of a chain, so every remaining chain still verifies. This process's own chain is never touched. days <= 0 keeps all.
+    async pruneExpired(days, nowMs = Date.now()) {
+      if (!(days > 0)) return { deletedChains: 0 };
+      const cutoff = new Date(nowMs - days * 86400000).toISOString();
+      const { rows } = await pool.query("DELETE FROM audit_entries WHERE writer <> $2 AND writer IN (SELECT writer FROM audit_entries GROUP BY writer HAVING max((entry->>'at')::timestamptz) < $1::timestamptz) RETURNING writer", [cutoff, writer]);
+      return { deletedChains: new Set(rows.map((r) => r.writer)).size, deletedEntries: rows.length };
+    },
     async close() { await pool.end(); },
   };
 }

@@ -77,3 +77,19 @@ test("real Postgres: two processes write and verify, a forged row breaks only it
     assert.equal(bad.writers.find((w) => w.writer === "pod-a-1").ok, false);
   } finally { await pool.query("DROP TABLE IF EXISTS audit_entries").catch(() => {}); await pool.end(); }
 });
+
+test("real Postgres: export returns every chain and retention deletes only old finished chains", { skip: !process.env.PG_TEST_URL }, async () => {
+  const { default: pg } = await import("pg");
+  const pool = new pg.Pool({ connectionString: process.env.PG_TEST_URL });
+  try {
+    await pool.query("DROP TABLE IF EXISTS audit_entries");
+    const mk = async (w, at) => { const f = fakes(); const store = await pgAuditStore({ pool, writer: w }).init(); return { store, service: createService({ agent: stubAgent(f.mcp), erp: f.erp, authz: createAuthz({ mode: "enforce" }), auditStore: store, now: at ? () => at : undefined }) }; };
+    const old = await mk("pod-old-1", "2020-01-01T00:00:00.000Z"); const fresh = await mk("pod-new-1"); const mine = await mk("pod-me-1", "2020-01-01T00:00:00.000Z");
+    await old.service.recommend("H-1"); await fresh.service.recommend("H-2"); await mine.service.recommend("H-1");
+    assert.deepEqual([...new Set((await mine.store.exportAll()).map((r) => r.writer))].sort(), ["pod-me-1", "pod-new-1", "pod-old-1"]);
+    const r = await mine.store.pruneExpired(365);
+    assert.equal(r.deletedChains, 1);
+    assert.deepEqual([...new Set((await mine.store.exportAll()).map((x) => x.writer))].sort(), ["pod-me-1", "pod-new-1"]);
+    assert.equal((await mine.store.verifyStored()).ok, true);
+  } finally { await pool.query("DROP TABLE IF EXISTS audit_entries").catch(() => {}); await pool.end(); }
+});

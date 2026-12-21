@@ -87,6 +87,17 @@ export function createService({
     syncKillSwitchMetric: () => m.setKillSwitchTier(killSwitch.get().tier),   // the shared switch can change without this pod being asked
     verifyAudit: (anchor) => verifyChain(audit, { anchor }),
     verifyStoredAudit: async () => (auditStore?.verifyStored ? auditStore.verifyStored() : { ok: true, writers: [], note: "no shared audit store configured" }),
+    // Everything in the audit store (all replicas' chains) plus a verification result per chain, for an auditor's export.
+    exportRefused: ({ by }) => log("refused", { reason: "audit_export_not_authorized", by: by || null }),
+    exportAudit: async ({ by } = {}) => {
+      log("audit_exported", { by: by || null });
+      await auditStore?.flush?.();
+      const rows = auditStore?.exportAll ? await auditStore.exportAll() : audit.map((entry) => ({ writer: auditStore?.writer || "local", entry }));
+      const byWriter = new Map();
+      for (const r of rows) (byWriter.get(r.writer) || byWriter.set(r.writer, []).get(r.writer)).push(r.entry);
+      const chains = [...byWriter].map(([writer, entries]) => ({ writer, entries: entries.length, ...verifyChain(entries) }));
+      return { chains, rows };
+    },
     audit: (correlationId) => audit.filter((e) => !correlationId || e.correlationId === correlationId).map((e) => ({ ...e })),
     async listHolds() {
       guard("read");
