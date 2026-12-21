@@ -52,7 +52,8 @@ test("HTTP API takes approver identity from the gateway header only", async () =
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     const j = (p, init) => fetch(base + p, init).then(async (r) => [r.status, await r.json()]);
-    assert.equal((await j("/api/holds/H-1/recommend", { method: "POST" }))[0], 200);
+    const rec = await j("/api/holds/H-1/recommend", { method: "POST" });
+    assert.equal(rec[0], 200, JSON.stringify(rec[1]));
     const body = JSON.stringify({ decision: "approve", by: "spoofed" });
     assert.equal((await j("/api/holds/H-1/decision", { method: "POST", body }))[0], 401);
     const ok = await j("/api/holds/H-1/decision", { method: "POST", body, headers: { "x-forwarded-user": "kb" } });
