@@ -21,6 +21,8 @@
 {{- if $db.existingSecret -}}
 {{- $_ := set .Values "env" (concat .Values.env (list (dict "name" "AUDIT_DATABASE_URL" "valueFrom" (dict "secretKeyRef" (dict "name" $db.existingSecret "key" $db.key))) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name"))))) -}}
 {{- end -}}
+{{- if and (gt (int .Values.audit.retentionDays) 0) (not $db.existingSecret) -}}{{- fail "audit.retentionDays needs audit.database: only whole finished chains in the shared database are deleted; the volume file is kept until you remove it" -}}{{- end -}}
+{{- $_ := set .Values "env" (concat .Values.env (list (dict "name" "AUDIT_RETENTION_DAYS" "value" (toString (int .Values.audit.retentionDays))) (dict "name" "AUDIT_EXPORT_GROUP" "value" .Values.audit.exportGroup))) -}}
 {{- $au := .Values.audit.persistence -}}
 {{- if $au.enabled -}}
 {{- if gt (int .Values.replicaCount) 1 -}}{{- fail "audit.persistence.enabled needs replicaCount 1: replicas would each write their own chain to one file. Several replicas use audit.database (shared Postgres store) instead." -}}{{- end -}}

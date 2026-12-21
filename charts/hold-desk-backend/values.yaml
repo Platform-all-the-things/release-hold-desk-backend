@@ -74,7 +74,11 @@ authz:
 # Durable, hash-chained audit trail. Either on a volume (one replica; the chain is verified at startup) or in the shared
 # PostgreSQL (any number of replicas; each pod writes its own chain, GET /api/audit/stored verifies all of them). With the
 # database store an approval is refused when the record cannot be written. existingSecret holds the connection URL under key.
+# GET /api/audit/export (NDJSON: a manifest with per-chain verification, then every entry of every replica) needs the exportGroup
+# role from the gateway. retentionDays > 0 deletes finished chains older than that from the shared database (0 keeps everything).
 audit:
+  exportGroup: auditor
+  retentionDays: 0
   database:
     existingSecret: ""
     key: database-url

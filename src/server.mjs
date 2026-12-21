@@ -13,7 +13,7 @@ import { authzFromEnv } from "./authz.mjs";
 import { fileAuditStore } from "./auditstore.mjs";
 import { pgAuditStoreFromUrl } from "./auditstore-pg.mjs";
 
-export function createServer(service, { switchGroup = "platform-security", defaultRole = "", authz } = {}) {
+export function createServer(service, { switchGroup = "platform-security", defaultRole = "", authz, retentionDays = 0 } = {}) {
   return http.createServer((req, res) => {
     const id = correlationId(req.headers["x-correlation-id"]);
     res.setHeader("x-correlation-id", id);
@@ -42,6 +42,16 @@ export function createServer(service, { switchGroup = "platform-security", defau
         return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
+      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "export") {
+        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
+        const may = authz ? authz.canExportAudit({ by: req.headers["x-forwarded-user"], groups: req.headers["x-forwarded-groups"] }) : { ok: true };
+        if (!may.ok) { service.exportRefused({ by: req.headers["x-forwarded-user"] }); return send(may.status, { error: may.message }); }
+        const { chains, rows } = await service.exportAudit({ by: req.headers["x-forwarded-user"] });
+        // NDJSON: a manifest line (who, when, retention, per-chain verification), then one line per entry.
+        const manifest = { type: "manifest", exportedAt: new Date().toISOString(), exportedBy: req.headers["x-forwarded-user"] || null, retentionDays: retentionDays || null, chains, total: rows.length, ok: chains.every((c) => c.ok) };
+        res.writeHead(200, { "content-type": "application/x-ndjson" });
+        return res.end([manifest, ...rows.map((r) => ({ type: "entry", writer: r.writer, ...r.entry }))].map((l) => JSON.stringify(l)).join("\n") + "\n");
+      }
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "stored") return send(200, await service.verifyStoredAudit());
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "verify") return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
@@ -87,7 +97,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // AUDIT_DATABASE_URL = shared Postgres store (several replicas); AUDIT_FILE = one replica on a volume.
   const writer = `${env.POD_NAME || env.HOSTNAME || "local"}-${Date.now()}`;
   const auditStore = env.AUDIT_DATABASE_URL ? await pgAuditStoreFromUrl(env.AUDIT_DATABASE_URL, writer) : env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz });
+  // AUDIT_RETENTION_DAYS (0 = keep forever): finished chains in the shared database older than this are deleted whole.
+  const retentionDays = Number(env.AUDIT_RETENTION_DAYS || 0);
+  if (retentionDays > 0 && auditStore?.pruneExpired) {
+    const prune = () => auditStore.pruneExpired(retentionDays).then((r) => r.deletedChains && console.log(JSON.stringify({ msg: "audit retention", ...r })), (e) => console.error("audit retention failed:", e.message));
+    prune(); setInterval(prune, 6 * 3600 * 1000).unref();
+  }
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz, retentionDays });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }
