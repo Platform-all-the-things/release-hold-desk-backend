@@ -1,3 +1,4 @@
+import { openPool } from "./pgpool.mjs";
 // Where pending recommendations live. A recommendation must be visible to every replica: the person's approval can reach a
 // different pod than the one that asked the agent, and a restart must not lose what is waiting. memoryRecStore is for one process
 // (tests, local); pgRecStore keeps them in the shared Postgres next to the audit trail.
@@ -48,6 +49,5 @@ export function pgRecStore({ pool }) {
 }
 
 export async function pgRecStoreFromUrl(url) {
-  const { default: pg } = await import("pg");
-  return pgRecStore({ pool: new pg.Pool({ connectionString: url, max: 3 }) }).init();
+  return pgRecStore({ pool: await openPool(url) }).init();
 }

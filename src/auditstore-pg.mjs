@@ -3,6 +3,7 @@
 // append() and written by flush(): the service flushes before it releases a hold and before it answers, so if the database is
 // down an approval is refused rather than released without a durable record.
 import { verifyChain } from "./auditchain.mjs";
+import { openPool } from "./pgpool.mjs";
 
 const DDL = `CREATE TABLE IF NOT EXISTS audit_entries (
   writer text NOT NULL,
@@ -84,6 +85,5 @@ export function pgAuditStore({ pool, writer, batchSize = 500, pageSize = 1000 })
 }
 
 export async function pgAuditStoreFromUrl(url, writer) {
-  const { default: pg } = await import("pg");
-  return pgAuditStore({ pool: new pg.Pool({ connectionString: url, max: 3 }), writer }).init();
+  return pgAuditStore({ pool: await openPool(url), writer }).init();
 }
