@@ -137,3 +137,10 @@ test("negative: redactText leaves non-string values safe and detects partial lea
   assert.match(cleaned, /INV-1001/);
   assert.doesNotThrow(() => assertNoPii(cleaned, "filtered payload"));
 });
+
+test("a UUID with all-digit middle groups is not an account number; a card number still is", () => {
+  const uuid = "3f2a9c1e-1234-4567-8901-ab12cd34ef56";
+  assert.deepEqual(findPii({ correlationId: uuid }), []);
+  assert.equal(redactText(`ref ${uuid}`).text, `ref ${uuid}`);
+  for (const s of ["1234-4567-8901", "4111-1111-1111-1111", "card 4111 1111 1111 1111", "3f2a9c1e-1234-4567-8901", "1234-4567-8901-ab12cd34ef56"]) assert.equal(findPii(s).length, 1, s);
+});

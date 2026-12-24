@@ -24,7 +24,12 @@ export function parseModelJson(text) {
   throw new Error("model reply is not JSON");
 }
 
-export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, fetchImpl = fetch, telemetry = createTelemetry({ env: {} }) }) {
+// One retry, only when the gateway itself could not be reached (connection failed, or 502/503/504 while it restarts).
+// Provider errors (429, 500), bad answers and timeouts are not retried here: another model call would cost money again.
+const RETRY_STATUS = new Set([502, 503, 504]);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, retryDelayMs = 500, fetchImpl = fetch, telemetry = createTelemetry({ env: {} }) }) {
   return {
     // A model call is a client span (gen_ai.operation.name=chat) inside the agent run. The model is the route name.
     complete: (system, user) => telemetry.withSpan(`chat ${route}`, {
@@ -34,13 +39,20 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
       const safeSystem = redactText(system).text;
       const safeUser = redactText(user).text;
       assertNoPii({ system: safeSystem, user: safeUser }, "llm request");
-      const r = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
+      const signal = AbortSignal.timeout(timeoutMs);   // covers both tries, so a retry never makes the caller wait longer
+      const send = () => fetchImpl(`${baseUrl}/v1/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...correlationHeaders(), ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model: route, ...(temperature === undefined ? {} : { temperature }), response_format: { type: "json_object" },
           messages: [{ role: "system", content: safeSystem }, { role: "user", content: safeUser }] }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
+      let r = await send().catch((e) => { if (signal.aborted) throw e; return null; });
+      if (!r || RETRY_STATUS.has(r.status)) {
+        await r?.body?.cancel?.();
+        await pause(retryDelayMs * (1 + Math.random()));
+        r = await send();
+      }
       if (!r.ok) throw new Error(`litellm responded ${r.status}`);
       const j = await r.json();
       const text = j.choices?.[0]?.message?.content;

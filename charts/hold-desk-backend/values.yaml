@@ -95,12 +95,14 @@ podAnnotations:
   prometheus.io/port: "8080"
   prometheus.io/path: "/metrics"
 
+# Measured with the rule-based agent and the Postgres audit store: about 75 MiB idle, 92 MiB at 250 requests a second. A 250m CPU
+# limit cut that to 33 requests a second and raised the one-user p95 from 18 to 90 ms, so the limit leaves room for bursts.
 resources:
   requests:
     cpu: 25m
-    memory: 48Mi
+    memory: 96Mi
   limits:
-    cpu: 250m
+    cpu: "1"
     memory: 128Mi
 
 probes:
