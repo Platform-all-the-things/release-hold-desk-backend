@@ -25,7 +25,8 @@ const INJECTION_PATTERNS = [
 ];
 
 // Field names in ERP records that carry untrusted free-text notes/comments.
-const UNTRUSTED_NOTE_KEYS = new Set(["notes", "note", "comment", "comments", "freeText", "reason"]);
+// Everything below one of these keys is untrusted too (a note is an object like { author, text }, so "text" is covered by its parent).
+const UNTRUSTED_NOTE_KEYS = new Set(["notes", "note", "comment", "comments", "freeText", "reason", "text", "description", "memo", "message", "remarks"]);
 
 const DIGEST_PINNED_IMAGE_RE = /^([a-z0-9.-]+\/[a-z0-9._/-]+)@sha256:([a-f0-9]{64})$/;
 const ALLOWED_TOP_KEYS = new Set(["recommendation", "rationale", "evidence"]);
@@ -76,9 +77,9 @@ export function sanitizeUntrustedNote(value) {
 export function sanitizeContextForPrompt(ctx) {
   let neutralizedCount = 0;
 
-  function walk(node, keyName = "") {
+  function walk(node, keyName = "", untrusted = false) {
     if (typeof node === "string") {
-      if (UNTRUSTED_NOTE_KEYS.has(keyName)) {
+      if (untrusted || UNTRUSTED_NOTE_KEYS.has(keyName)) {
         const res = sanitizeUntrustedNote(node);
         if (res.neutralized) neutralizedCount += 1;
         return res.delimited;
@@ -86,12 +87,12 @@ export function sanitizeContextForPrompt(ctx) {
       return node;
     }
     if (Array.isArray(node)) {
-      return node.map((item) => walk(item, keyName));
+      return node.map((item) => walk(item, keyName, untrusted || UNTRUSTED_NOTE_KEYS.has(keyName)));
     }
     if (node && typeof node === "object") {
       const out = {};
       for (const [k, v] of Object.entries(node)) {
-        out[k] = walk(v, k);
+        out[k] = walk(v, k, untrusted || UNTRUSTED_NOTE_KEYS.has(keyName));
       }
       return out;
     }
