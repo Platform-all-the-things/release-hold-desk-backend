@@ -71,7 +71,7 @@ jobs:
           docker logs candidate; exit 1
 
   charts:
-    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@feat/helm-ci-ghcr-login
+    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@main
     permissions:
       contents: read
       packages: read
