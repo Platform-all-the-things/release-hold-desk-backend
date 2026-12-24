@@ -13,7 +13,7 @@ npm start         # listens on :8080
 
 ## Deploy (Helm)
 
-`charts/hold-desk-backend` builds on the shared `platform-service` library chart (vendored, see `charts/platform-service/VENDORED.md`).
+`charts/hold-desk-backend` builds on the shared `platform-service` library chart (pulled from `oci://ghcr.io/platform-all-the-things/charts`).
 
 ```
 helm dependency build charts/hold-desk-backend

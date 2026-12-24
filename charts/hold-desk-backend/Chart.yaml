@@ -10,7 +10,7 @@ sources:
 dependencies:
   - name: platform-service
     version: 0.1.0
-    repository: file://../platform-service
+    repository: oci://ghcr.io/platform-all-the-things/charts
 annotations:
   org.profile: release
   org.owner: platform-foundation
