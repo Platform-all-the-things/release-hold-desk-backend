@@ -13,7 +13,7 @@ npm start         # listens on :8080
 
 ## Deploy (Helm)
 
-`charts/hold-desk-backend` builds on the shared `platform-service` library chart (pulled from `oci://ghcr.io/platform-all-the-things/charts`).
+`charts/hold-desk-backend` builds on the shared `platform-service` library chart (pulled from `oci://ghcr.io/platform-all-the-things/charts`, a private package: CI logs in with the workflow token, so this repo needs Read on the package; locally run `helm registry login ghcr.io` first).
 
 ```
 helm dependency build charts/hold-desk-backend
