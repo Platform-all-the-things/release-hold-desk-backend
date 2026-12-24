@@ -81,6 +81,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const mcp = mcpClient(env.MCP_URL || "http://hold-desk-mcp:8080", fetch, telemetry);
   // AGENT_MODE: stub (rules only, default) | llm (LiteLLM route + skill prompts) | http (external agent at AGENT_URL, e.g. kagent)
   const mode = env.AGENT_URL ? "http" : env.AGENT_MODE || "stub";
+  // Model usage goes to the metrics once the service exists. Prices are USD per million tokens (LLM_PRICE_IN_PER_MTOK / LLM_PRICE_OUT_PER_MTOK); unset = cost 0.
+  let usageSink = () => {};
+  const priceIn = Number(env.LLM_PRICE_IN_PER_MTOK || 0), priceOut = Number(env.LLM_PRICE_OUT_PER_MTOK || 0);
+  const onUsage = (u) => usageSink({ ...u, costUsd: (u.promptTokens * priceIn + u.completionTokens * priceOut) / 1e6 });
   let agent;
   if (mode === "http") agent = httpAgent(env.AGENT_URL);
   else if (mode === "llm") {
@@ -88,7 +92,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // A missing file or a checksum mismatch stops startup: the backend never runs an unverified skill.
     const dir = env.SKILL_PROMPTS_DIR || "/skills";
     const skills = Object.fromEntries(stages.map((st) => [st, loadSkill(dir, st)]));
-    agent = llmAgent({ mcp, skills, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
+    agent = llmAgent({ mcp, skills, llm: litellmClient({ baseUrl: env.LITELLM_URL || "http://litellm:4000", apiKey: env.LITELLM_API_KEY, route: env.MODEL_ROUTE || "default", telemetry, onUsage, timeoutMs: Number(env.LLM_TIMEOUT_MS || 90000), temperature: env.LLM_TEMPERATURE === undefined || env.LLM_TEMPERATURE === "" ? undefined : Number(env.LLM_TEMPERATURE) }) });
   } else agent = stubAgent(mcp);
   // KILL_SWITCH_CONFIGMAP set = one switch shared by all replicas, stored in that ConfigMap of POD_NAMESPACE.
   const killSwitch = env.KILL_SWITCH_CONFIGMAP
@@ -108,7 +112,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const prune = () => auditStore.pruneExpired(retentionDays).then((r) => r.deletedChains && console.log(JSON.stringify({ msg: "audit retention", ...r })), (e) => console.error("audit retention failed:", e.message));
     prune(); setInterval(prune, 6 * 3600 * 1000).unref();
   }
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, recStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz, retentionDays });
+  const service = createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, recStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) });
+  const server = createServer(service, { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz, retentionDays });
+  usageSink = (u) => service.metrics.modelUsage(u);
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

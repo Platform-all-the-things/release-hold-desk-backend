@@ -108,3 +108,18 @@ test("a failed model path marks the run span as error and the answer is escalate
   const run = posts[0].resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === "invoke_agent hold-desk-credit");
   assert.equal(run.status.code, 2);
 });
+
+test("agreement with the agent and model cost are exported", async () => {
+  const { service } = stack();
+  await service.recommend("H-1");   // within limit: release
+  await service.decide("H-1", { decision: "approve", by: "kb" });
+  await service.recommend("H-2");   // over limit: not release
+  await service.decide("H-2", { decision: "approve", by: "kb", comment: "customer paid" });
+  service.metrics.modelUsage({ promptTokens: 1200, completionTokens: 300, costUsd: 0.0042 });
+  const m = service.metrics.render();
+  assert.equal(val(m, 'holddesk_agent_decisions_total{recommendation="release",decision="approved"}'), 1);
+  assert.equal(val(m, 'holddesk_agent_decisions_total{recommendation="keep_hold",decision="approved"}'), 1);
+  assert.equal(val(m, "holddesk_model_calls_total"), 1);
+  assert.equal(val(m, 'holddesk_model_tokens_total{kind="prompt"}'), 1200);
+  assert.equal(val(m, "holddesk_model_cost_usd_total"), 0.0042);
+});

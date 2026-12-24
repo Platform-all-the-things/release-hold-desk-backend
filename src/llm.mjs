@@ -29,7 +29,7 @@ export function parseModelJson(text) {
 const RETRY_STATUS = new Set([502, 503, 504]);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, retryDelayMs = 500, fetchImpl = fetch, telemetry = createTelemetry({ env: {} }) }) {
+export function litellmClient({ baseUrl, apiKey = "", route = "default", temperature, timeoutMs = 90000, retryDelayMs = 500, onUsage = () => {}, fetchImpl = fetch, telemetry = createTelemetry({ env: {} }) }) {
   return {
     // A model call is a client span (gen_ai.operation.name=chat) inside the agent run. The model is the route name.
     complete: (system, user) => telemetry.withSpan(`chat ${route}`, {
@@ -57,6 +57,7 @@ export function litellmClient({ baseUrl, apiKey = "", route = "default", tempera
       const j = await r.json();
       const text = j.choices?.[0]?.message?.content;
       if (typeof text !== "string") throw new Error("litellm returned no content");
+      onUsage({ promptTokens: Number(j.usage?.prompt_tokens) || 0, completionTokens: Number(j.usage?.completion_tokens) || 0 });
       return text;
     }),
   };
