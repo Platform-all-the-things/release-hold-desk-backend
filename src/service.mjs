@@ -170,7 +170,7 @@ export function createService({
       // The store settles it atomically: if another replica decided first, this one is refused and no second release is recorded.
       const settled = await recStore.settle(holdId, { decision, by, comment: comment || null, at: now() });
       if (!settled) throw refuseRelease(decision, 409, "hold already decided");
-      m.decided(decision === "approve" ? "approved" : "rejected", waitSeconds(rec));
+      m.decided(decision === "approve" ? "approved" : "rejected", waitSeconds(rec), rec.recommendation);
       log("decided", { holdId, decision, by, agentRecommended: rec.recommendation });
       await durable();
       await refreshPending();

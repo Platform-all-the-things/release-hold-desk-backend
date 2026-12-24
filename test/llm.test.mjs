@@ -85,3 +85,10 @@ test("provider errors and timeouts are not retried", async () => {
   clearTimeout(alive);
   assert.equal(calls, 1);
 });
+
+test("token usage reported by the gateway is passed to onUsage", async () => {
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 120, completion_tokens: 30 } }) });
+  const seen = [];
+  await litellmClient({ baseUrl: "http://x", fetchImpl, onUsage: (u) => seen.push(u) }).complete("s", "u");
+  assert.deepEqual(seen, [{ promptTokens: 120, completionTokens: 30 }]);
+});
