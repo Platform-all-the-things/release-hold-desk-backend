@@ -58,3 +58,30 @@ test("accepts fenced or wrapped JSON from the model, rejects prose", async () =>
   const out = await llmAgent({ mcp, llm: reply("```json\n" + JSON.stringify(good("keep_hold")) + "\n```"), skills: skillSet }).recommend({ holdId: "H-2", stage: "credit" });
   assert.equal(out.recommendation, "keep_hold");
 });
+
+const okReply = { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) };
+const scripted = (...steps) => { const f = async () => { f.calls++; const s = steps.shift(); if (s instanceof Error) throw s; return s; }; f.calls = 0; return f; };
+const client = (fetchImpl, extra = {}) => litellmClient({ baseUrl: "http://x", retryDelayMs: 1, fetchImpl, ...extra });
+test("the model gateway being unreachable is retried once", async () => {
+  for (const first of [new TypeError("fetch failed"), { ok: false, status: 502 }, { ok: false, status: 503 }, { ok: false, status: 504 }]) {
+    const f = scripted(first, okReply);
+    assert.equal(await client(f).complete("s", "u"), "{}");
+    assert.equal(f.calls, 2);
+  }
+  const down = scripted({ ok: false, status: 503 }, { ok: false, status: 503 }, okReply);
+  await assert.rejects(client(down).complete("s", "u"), /responded 503/);
+  assert.equal(down.calls, 2, "one retry, not more");
+});
+test("provider errors and timeouts are not retried", async () => {
+  for (const status of [400, 401, 429, 500]) {
+    const f = scripted({ ok: false, status }, okReply);
+    await assert.rejects(client(f).complete("s", "u"), new RegExp(`responded ${status}`));
+    assert.equal(f.calls, 1);
+  }
+  let calls = 0;
+  const hang = (_u, { signal }) => { calls++; return new Promise((_r, reject) => signal.addEventListener("abort", () => reject(signal.reason))); };
+  const alive = setTimeout(() => {}, 1000);   // AbortSignal.timeout does not keep the process running
+  await assert.rejects(client(hang, { timeoutMs: 20 }).complete("s", "u"), /timeout/i);
+  clearTimeout(alive);
+  assert.equal(calls, 1);
+});

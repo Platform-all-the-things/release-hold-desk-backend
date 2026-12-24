@@ -54,3 +54,8 @@ test("audit entries cannot be changed through the returned list", async () => {
     assert.equal(service.audit()[0].event, "recommended");
   });
 });
+
+test("a caller's id that looks like personal data is replaced, not logged or refused", () => {
+  assert.notEqual(correlationId("4111-1111-1111-1111"), "4111-1111-1111-1111");
+  assert.equal(correlationId("3f2a9c1e-1234-4567-8901-ab12cd34ef56"), "3f2a9c1e-1234-4567-8901-ab12cd34ef56");
+});

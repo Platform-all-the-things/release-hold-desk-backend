@@ -20,16 +20,18 @@ export function chain(entry, prev) {
   return { ...body, hash: digest(prevHash, body) };
 }
 
-// Returns { ok, length, head } or { ok: false, brokenAt, reason }.
-export function verifyChain(entries, { anchor } = {}) {
-  let prevHash = GENESIS;
-  for (let i = 0; i < entries.length; i++) {
-    const { hash, ...body } = entries[i];
+// Returns { ok, length, head } or { ok: false, brokenAt, reason }. `from` is the result for the entries before these, so a long
+// chain can be verified a page at a time.
+export function verifyChain(entries, { anchor, from = { length: 0, head: GENESIS } } = {}) {
+  let prevHash = from.head;
+  for (let n = 0; n < entries.length; n++) {
+    const i = from.length + n;
+    const { hash, ...body } = entries[n];
     if (body.seq !== i) return { ok: false, brokenAt: i, reason: `sequence is ${body.seq}, expected ${i} (entry removed, inserted or reordered)` };
     if (body.prev !== prevHash) return { ok: false, brokenAt: i, reason: "previous hash does not match the entry before it" };
     if (digest(prevHash, body) !== hash) return { ok: false, brokenAt: i, reason: "entry content does not match its hash (edited)" };
     prevHash = hash;
   }
   if (anchor && !entries.some((e) => e.hash === anchor)) return { ok: false, brokenAt: 0, reason: "the anchored head hash is not part of this chain (history rewritten or truncated)" };
-  return { ok: true, length: entries.length, head: prevHash };
+  return { ok: true, length: from.length + entries.length, head: prevHash };
 }

@@ -10,7 +10,15 @@ import { fakes } from "./fakes.mjs";
 function fakePool() {
   const rows = []; const p = { rows };
   p.query = async (sql, args) => {
-    if (/^INSERT/.test(sql)) { rows.push({ writer: args[0], seq: args[1], entry: args[2], hash: args[3] }); return { rows: [] }; }
+    if (/^INSERT/.test(sql)) {
+      const [writer, seqs, entries, hashes] = args; let rowCount = 0;
+      seqs.forEach((seq, i) => {
+        const old = rows.find((r) => r.writer === writer && r.seq === seq);
+        if (!old) rows.push({ writer, seq, entry: entries[i], hash: hashes[i] });
+        if (!old || old.hash === hashes[i]) rowCount++;
+      });
+      return { rows: [], rowCount };
+    }
     if (/^SELECT/.test(sql)) return { rows: [...rows].sort((a, b) => a.writer.localeCompare(b.writer) || a.seq - b.seq).map((r) => ({ writer: r.writer, entry: r.entry })) };
     if (/^DELETE/.test(sql)) {
       const newest = new Map();
@@ -21,7 +29,6 @@ function fakePool() {
     }
     return { rows: [] };
   };
-  p.connect = async () => ({ query: async (sql, args) => (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql) ? { rows: [] } : p.query(sql, args)), release() {} });
   return p;
 }
 const make = (pool, writer, nowIso) => {

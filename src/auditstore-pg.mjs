@@ -12,35 +12,58 @@ const DDL = `CREATE TABLE IF NOT EXISTS audit_entries (
   PRIMARY KEY (writer, seq)
 )`;
 
-export function pgAuditStore({ pool, writer }) {
+// One statement per batch. A row that is already there is accepted only if it is the same entry (a retry after the connection was
+// lost while the database was committing); a different entry under the same number is not counted and the write is refused.
+const INSERT = `INSERT INTO audit_entries (writer, seq, entry, hash)
+  SELECT $1, t.seq, t.entry::jsonb, t.hash FROM unnest($2::bigint[], $3::text[], $4::text[]) AS t(seq, entry, hash)
+  ON CONFLICT (writer, seq) DO UPDATE SET hash = EXCLUDED.hash WHERE audit_entries.hash = EXCLUDED.hash`;
+const PAGE = "SELECT writer, seq, entry FROM audit_entries WHERE (writer, seq) > ($1, $2::bigint) ORDER BY writer, seq LIMIT $3";
+
+export function pgAuditStore({ pool, writer, batchSize = 500, pageSize = 1000 }) {
   if (!writer) throw new Error("pgAuditStore needs a writer id");
-  let queue = [];
+  const queue = [];
+  let last = Promise.resolve();
+  async function write() {
+    for (let left = queue.length; left > 0;) {
+      const batch = queue.slice(0, Math.min(batchSize, left));
+      try {
+        const { rowCount } = await pool.query(INSERT, [writer, batch.map((e) => e.seq), batch.map((e) => JSON.stringify(e)), batch.map((e) => e.hash)]);
+        if (rowCount !== batch.length) throw new Error("a different entry is already stored under the same sequence number");
+      } catch (err) {
+        throw Object.assign(new Error(`audit store unavailable: ${err.message}`), { status: 503 });
+      }
+      queue.splice(0, batch.length);   // only what was written: entries appended meanwhile stay queued
+      left -= batch.length;
+    }
+  }
   return {
     kind: "postgres",
     writer,
     async init() { await pool.query(DDL); return this; },
     load: () => [],                                   // this process starts a new chain; earlier chains stay in the table
     append(entry) { queue.push(entry); },
-    async flush() {
-      if (!queue.length) return;
-      const batch = queue;
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        for (const e of batch) await client.query("INSERT INTO audit_entries (writer, seq, entry, hash) VALUES ($1, $2, $3, $4)", [writer, e.seq, JSON.stringify(e), e.hash]);
-        await client.query("COMMIT");
-        queue = queue.slice(batch.length);
-      } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw Object.assign(new Error(`audit store unavailable: ${err.message}`), { status: 503 });
-      } finally { client.release(); }
+    // Resolves once everything appended before the call is stored. Requests share one queue, so flushes run one after another:
+    // two at once would both write the same entries.
+    flush() {
+      const run = last.then(write);
+      last = run.catch(() => {});
+      return run;
     },
-    // Verifies every stored chain, one per writer. { ok, writers: [{ writer, length, ok, ... }] }
+    // Verifies every stored chain, one per writer, a page at a time. { ok, writers: [{ writer, length, ok, ... }] }
     async verifyStored() {
-      const { rows } = await pool.query("SELECT writer, entry FROM audit_entries ORDER BY writer, seq");
       const byWriter = new Map();
-      for (const r of rows) (byWriter.get(r.writer) || byWriter.set(r.writer, []).get(r.writer)).push(typeof r.entry === "string" ? JSON.parse(r.entry) : r.entry);
-      const writers = [...byWriter].map(([w, entries]) => ({ writer: w, ...verifyChain(entries) }));
+      for (let after = ["", -1]; ;) {
+        const { rows } = await pool.query(PAGE, [...after, pageSize]);
+        const page = new Map();
+        for (const r of rows) (page.get(r.writer) || page.set(r.writer, []).get(r.writer)).push(typeof r.entry === "string" ? JSON.parse(r.entry) : r.entry);
+        for (const [w, entries] of page) {
+          const from = byWriter.get(w);
+          if (!from || from.ok) byWriter.set(w, verifyChain(entries, { from }));   // a broken chain stays broken
+        }
+        if (rows.length < pageSize) break;
+        after = [rows.at(-1).writer, rows.at(-1).seq];
+      }
+      const writers = [...byWriter].map(([w, v]) => ({ writer: w, ...v }));
       return { ok: writers.every((w) => w.ok), writers };
     },
     // Every stored entry of every writer, in order: [{ writer, entry }].

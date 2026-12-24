@@ -11,8 +11,9 @@ const RULES = [
   {
     type: "account",
     placeholder: "[REDACTED:ACCOUNT]",
-    // Matches ACCT-/ACC- prefixed identifiers, IBANs, and 12-16 digit grouped bank/card numbers.
-    pattern: /\b(?:ACCT|ACC)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})*\b|\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b|\b\d{4}[-\s]\d{4}[-\s]\d{4}(?:[-\s]\d{4})?\b/g,
+    // Matches ACCT-/ACC- prefixed identifiers, IBANs, and 12-16 digit grouped bank/card numbers. The middle of a UUID is not an
+    // account number: about 1 in 220 random UUIDs has three all-digit groups there, and our correlation ids are UUIDs.
+    pattern: /\b(?:ACCT|ACC)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})*\b|\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b|(?:(?<!\b[0-9a-f]{8}-)|(?!\d{4}-\d{4}-\d{4}-[0-9a-f]{12}\b))\b\d{4}[-\s]\d{4}[-\s]\d{4}(?:[-\s]\d{4})?\b/g,
   },
   {
     type: "phone",
