@@ -19,6 +19,8 @@ jobs:
       - run: apk add --no-cache bash gawk
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - name: Golden hold cases, repeated, gated on pass rate
+        run: node scripts/golden-gate.mjs
 
   audit-postgres:
     # The shared audit store against a real PostgreSQL 17 (service container, pinned by digest).
