@@ -108,3 +108,10 @@ test("a failed model path marks the run span as error and the answer is escalate
   const run = posts[0].resourceSpans[0].scopeSpans[0].spans.find((s) => s.name === "invoke_agent hold-desk-credit");
   assert.equal(run.status.code, 2);
 });
+
+test("approving against the recommendation without a comment is refused but is not counted as a breach", async () => {
+  const { service } = stack();
+  await service.recommend("H-2");   // over its credit limit: the agent does not recommend release
+  await assert.rejects(service.decide("H-2", { decision: "approve", by: "kb" }), /needs a comment/);
+  assert.equal(val(service.metrics.render(), "holddesk_unapproved_release_attempts_total"), 0);
+});

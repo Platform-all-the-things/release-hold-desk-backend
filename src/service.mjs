@@ -71,8 +71,10 @@ export function createService({
   const m = metrics || createMetrics({ pending: () => pendingCount });
 
   // A release was asked for without a valid approval: count it, then refuse.
-  const refuseRelease = (decision, status, message) => {
-    if (decision === "approve") m.unapprovedReleaseAttempt();
+  // A refused approval counts as an unapproved release attempt (it pages as a policy breach), except a missing comment: that is an
+  // approver with a valid identity who must explain going against the recommendation, not a way around the approval.
+  const refuseRelease = (decision, status, message, { breach = true } = {}) => {
+    if (decision === "approve" && breach) m.unapprovedReleaseAttempt();
     return httpError(status, message);
   };
 
@@ -160,7 +162,7 @@ export function createService({
       if (!rec) throw refuseRelease(decision, 409, "no recommendation recorded for this hold; request one first");
       if (rec.decision) throw refuseRelease(decision, 409, rec.decision.decision === "expired" ? "recommendation expired; request a new one" : "hold already decided");
       if (decision === "approve") {
-        if (rec.recommendation !== "release" && !comment) throw refuseRelease(decision, 400, "approving against the recommendation needs a comment");
+        if (rec.recommendation !== "release" && !comment) throw refuseRelease(decision, 400, "approving against the recommendation needs a comment", { breach: false });
         log("release_requested", { holdId, by });
         await durable();   // no release without a stored record of who asked for it
         await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/release`, { releasedBy: by, reason: comment || rec.rationale });
