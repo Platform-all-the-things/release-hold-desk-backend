@@ -12,6 +12,7 @@ import { callerStore, roleFromGroups } from "./caller.mjs";
 import { authzFromEnv } from "./authz.mjs";
 import { fileAuditStore } from "./auditstore.mjs";
 import { pgAuditStoreFromUrl } from "./auditstore-pg.mjs";
+import { pgRecStoreFromUrl } from "./recstore.mjs";
 
 export function createServer(service, { switchGroup = "platform-security", defaultRole = "", authz, retentionDays = 0 } = {}) {
   return http.createServer((req, res) => {
@@ -27,6 +28,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (req.method === "GET" && parts[0] === "metrics") {
         res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
         service.syncKillSwitchMetric();
+        await service.refreshPending().catch(() => {});   // other replicas may have changed what is pending
         return res.end(service.metrics.render());
       }
       if (parts[0] !== "api") return send(404, { error: "not found" });
@@ -55,7 +57,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "stored") return send(200, await service.verifyStoredAudit());
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "verify") return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
       if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
-      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2])));
+      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2], { refresh: new URL(req.url, "http://x").searchParams.get("refresh") === "true" })));
       if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 16384) return send(413, { error: "too large" }); }
         const body = raw ? JSON.parse(raw) : {};
@@ -97,13 +99,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // AUDIT_DATABASE_URL = shared Postgres store (several replicas); AUDIT_FILE = one replica on a volume.
   const writer = `${env.POD_NAME || env.HOSTNAME || "local"}-${Date.now()}`;
   const auditStore = env.AUDIT_DATABASE_URL ? await pgAuditStoreFromUrl(env.AUDIT_DATABASE_URL, writer) : env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;
+  // Pending recommendations go in the same shared database (REC_DATABASE_URL, else AUDIT_DATABASE_URL) so any replica can take the approval.
+  const recDbUrl = env.REC_DATABASE_URL || env.AUDIT_DATABASE_URL;
+  const recStore = recDbUrl ? await pgRecStoreFromUrl(recDbUrl) : undefined;
   // AUDIT_RETENTION_DAYS (0 = keep forever): finished chains in the shared database older than this are deleted whole.
   const retentionDays = Number(env.AUDIT_RETENTION_DAYS || 0);
   if (retentionDays > 0 && auditStore?.pruneExpired) {
     const prune = () => auditStore.pruneExpired(retentionDays).then((r) => r.deletedChains && console.log(JSON.stringify({ msg: "audit retention", ...r })), (e) => console.error("audit retention failed:", e.message));
     prune(); setInterval(prune, 6 * 3600 * 1000).unref();
   }
-  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz, retentionDays });
+  const server = createServer(createService({ agent, erp, stages, telemetry, killSwitch, authz, auditStore, recStore, limits: { perMinute: Number(env.AGENT_RATE_LIMIT_PER_MINUTE || 0), burst: Number(env.AGENT_RATE_LIMIT_BURST || 0) || undefined, breakerThreshold: Number(env.AGENT_BREAKER_THRESHOLD || 0), breakerOpenMs: Number(env.AGENT_BREAKER_OPEN_MS || 30000) }, approvalTtlSeconds: Number(env.APPROVAL_TTL_SECONDS || 0) }), { switchGroup: env.KILL_SWITCH_GROUP || "platform-security", defaultRole: env.DEFAULT_USER_ROLE || "", authz, retentionDays });
   server.listen(port, "0.0.0.0", () => console.log(JSON.stringify({ msg: "hold-desk-backend listening", port, agent: mode, stages })));
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close(async () => { await telemetry.flush(); process.exit(0); }));
 }

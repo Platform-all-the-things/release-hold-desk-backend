@@ -50,8 +50,8 @@ function svc(agent, limits) {
 }
 test("through the service: the 4th call in a burst of 3 is refused with 429 and audited; the agent was not called", async () => {
   let calls = 0; const s = svc({ recommend: async () => { calls++; return { recommendation: "keep_hold", rationale: "r", evidence: [] }; } }, { perMinute: 3, burst: 3 });
-  for (let i = 0; i < 3; i++) await s.recommend("H-1");
-  await assert.rejects(s.recommend("H-1"), (e) => e.status === 429 && e.retryAfterSeconds >= 1);
+  for (let i = 0; i < 3; i++) await s.recommend("H-1", { refresh: true });
+  await assert.rejects(s.recommend("H-1", { refresh: true }), (e) => e.status === 429 && e.retryAfterSeconds >= 1);
   assert.equal(calls, 3);
   assert.ok(s.audit().some((a) => a.event === "refused" && a.reason === "rate_limited"));
 });
