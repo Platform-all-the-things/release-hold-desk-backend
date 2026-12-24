@@ -122,6 +122,7 @@ test("agreement with the agent and model cost are exported", async () => {
   assert.equal(val(m, "holddesk_model_calls_total"), 1);
   assert.equal(val(m, 'holddesk_model_tokens_total{kind="prompt"}'), 1200);
   assert.equal(val(m, "holddesk_model_cost_usd_total"), 0.0042);
+});
 
 test("approving against the recommendation without a comment is refused but is not counted as a breach", async () => {
   const { service } = stack();
