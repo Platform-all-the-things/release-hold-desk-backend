@@ -122,4 +122,10 @@ test("agreement with the agent and model cost are exported", async () => {
   assert.equal(val(m, "holddesk_model_calls_total"), 1);
   assert.equal(val(m, 'holddesk_model_tokens_total{kind="prompt"}'), 1200);
   assert.equal(val(m, "holddesk_model_cost_usd_total"), 0.0042);
+
+test("approving against the recommendation without a comment is refused but is not counted as a breach", async () => {
+  const { service } = stack();
+  await service.recommend("H-2");   // over its credit limit: the agent does not recommend release
+  await assert.rejects(service.decide("H-2", { decision: "approve", by: "kb" }), /needs a comment/);
+  assert.equal(val(service.metrics.render(), "holddesk_unapproved_release_attempts_total"), 0);
 });
