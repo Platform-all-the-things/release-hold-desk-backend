@@ -96,8 +96,21 @@ export function createService({
     }
   };
 
+  // Asks each database-backed store for a trivial query. The answer is bounded so that a hanging database cannot outlast a
+  // Prometheus scrape. Returns true, false, or null when there is no database (in-memory or file stores).
+  async function checkDatabase(timeoutMs = 2000) {
+    const stores = [recStore, auditStore].filter((s) => s?.ping);
+    if (!stores.length) return null;
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("database ping timed out")), timeoutMs); });
+    const up = await Promise.race([Promise.all(stores.map((s) => s.ping())), late]).then(() => true, () => false);
+    clearTimeout(timer);
+    m.setDatabaseUp(up);
+    return up;
+  }
   return {
     metrics: m,
+    checkDatabase,
     refreshPending,
     killSwitch: {
       get: () => killSwitch.get(),

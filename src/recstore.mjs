@@ -32,6 +32,7 @@ export function pgRecStore({ pool }) {
   return {
     kind: "postgres",
     async init() { await pool.query(DDL); return this; },
+    async ping() { await pool.query("SELECT 1"); },
     async get(holdId) { const { rows } = await pool.query("SELECT rec FROM recommendations WHERE hold_id = $1", [holdId]); return rows[0] ? parse(rows[0].rec) : null; },
     // A new recommendation replaces an earlier one for the same hold only if that one is already decided (or absent).
     // The service never calls put on a pending one unless it was asked to refresh, which settles it first.

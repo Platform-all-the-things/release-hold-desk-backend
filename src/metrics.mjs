@@ -7,6 +7,7 @@ export function createMetrics({ pending = () => 0 } = {}) {
   const decisions = { approved: 0, rejected: 0, expired: 0 };
   let unapprovedReleaseAttempts = 0;
   let killTier = 0;
+  let databaseUp = null;                        // null = no database configured, so no series
   const blocked = new Map();
   const agreement = new Map();                // "recommendation|decision" -> count: how a person's decision compares with the agent's recommendation
   const model = { calls: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
@@ -28,6 +29,7 @@ export function createMetrics({ pending = () => 0 } = {}) {
       model.calls += 1; model.promptTokens += promptTokens; model.completionTokens += completionTokens; model.costUsd += costUsd;
     },
     setKillSwitchTier: (t) => { killTier = t; },
+    setDatabaseUp: (up) => { databaseUp = up ? 1 : 0; },
     killSwitchBlocked: (action) => blocked.set(action, (blocked.get(action) || 0) + 1),
     render() {
       const out = [];
@@ -48,6 +50,7 @@ export function createMetrics({ pending = () => 0 } = {}) {
       out.push("# HELP holddesk_kill_switch_tier Kill switch tier: 0 off, 1 writes, 2 agent, 3 halt", "# TYPE holddesk_kill_switch_tier gauge", `holddesk_kill_switch_tier ${killTier}`);
       out.push("# HELP holddesk_kill_switch_blocked_total Calls refused by the kill switch", "# TYPE holddesk_kill_switch_blocked_total counter");
       for (const [action, n] of blocked) out.push(`holddesk_kill_switch_blocked_total${lab({ action })} ${n}`);
+      if (databaseUp !== null) out.push("# HELP holddesk_database_up 1 if the database answered at the last scrape, else 0", "# TYPE holddesk_database_up gauge", `holddesk_database_up ${databaseUp}`);
       return out.join("\n") + "\n";
     },
   };

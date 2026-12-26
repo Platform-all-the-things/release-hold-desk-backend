@@ -41,6 +41,7 @@ export function pgAuditStore({ pool, writer, batchSize = 500, pageSize = 1000 })
     kind: "postgres",
     writer,
     async init() { await pool.query(DDL); return this; },
+    async ping() { await pool.query("SELECT 1"); },
     load: () => [],                                   // this process starts a new chain; earlier chains stay in the table
     append(entry) { queue.push(entry); },
     // Resolves once everything appended before the call is stored. Requests share one queue, so flushes run one after another:

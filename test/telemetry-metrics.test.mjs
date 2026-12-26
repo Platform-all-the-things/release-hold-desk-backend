@@ -130,3 +130,17 @@ test("approving against the recommendation without a comment is refused but is n
   await assert.rejects(service.decide("H-2", { decision: "approve", by: "kb" }), /needs a comment/);
   assert.equal(val(service.metrics.render(), "holddesk_unapproved_release_attempts_total"), 0);
 });
+test("database_up follows the store ping, is bounded when the database hangs, and is absent without a database", async () => {
+  let ping = async () => {};
+  const { service } = stack({ recStore: { ping: () => ping(), listPending: async () => [] } });
+  assert.equal(await service.checkDatabase(), true);
+  assert.equal(val(service.metrics.render(), "holddesk_database_up"), 1);
+  ping = async () => { throw new Error("connection refused"); };
+  assert.equal(await service.checkDatabase(), false);
+  assert.equal(val(service.metrics.render(), "holddesk_database_up"), 0);
+  ping = () => new Promise(() => {});
+  assert.equal(await service.checkDatabase(20), false);
+  const plain = stack().service;
+  assert.equal(await plain.checkDatabase(), null);
+  assert.equal(val(plain.metrics.render(), "holddesk_database_up"), undefined);
+});
