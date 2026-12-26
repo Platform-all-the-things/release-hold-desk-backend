@@ -9,6 +9,7 @@ import { chain, verifyChain } from "./auditchain.mjs";
 import { createRateLimiter, createBreaker } from "./limits.mjs";
 import { createAuthz } from "./authz.mjs";
 import { memoryRecStore } from "./recstore.mjs";
+import { callerStore, ROLES } from "./caller.mjs";
 
 export function createService({
   agent, erp, stages = ["credit"],
@@ -44,6 +45,14 @@ export function createService({
   const durable = async () => { await auditStore?.flush?.(); };   // wait until the trail so far is stored; throws if it cannot be
   const waitSeconds = (rec) => Math.max(0, (nowMs() - rec.createdMs) / 1000);
   const isPending = (rec) => !rec.decision;
+  // The rationale and evidence were written from data cleared for the role that asked for the recommendation. A later caller
+  // with a lower role gets the verdict only; the reasoning stays hidden. No role ranks below every named role.
+  const rank = (role) => ROLES.indexOf(role) + 1;
+  const callerRole = () => callerStore.getStore()?.role || "";
+  const view = (rec) => {
+    if (!rec || rank(callerRole()) >= rank(rec.role || "")) return rec;
+    return { ...rec, rationale: null, evidence: [], withheld: true };
+  };
 
   // A pending recommendation older than the TTL becomes an expired decision. The store settles it atomically, so with several
   // replicas exactly one of them records the expiry.
@@ -120,7 +129,7 @@ export function createService({
       const holds = lists.flatMap((l) => l.items);
       const recsFor = await Promise.all(holds.map((h) => load(h.id)));
       await refreshPending();
-      return holds.map((h, i) => ({ ...h, recommendation: recsFor[i] }));
+      return holds.map((h, i) => ({ ...h, recommendation: view(recsFor[i]) }));
     },
     async recommend(holdId, { refresh = false } = {}) {
       guard("recommend");
@@ -131,7 +140,7 @@ export function createService({
       // or the caller asks for a fresh one. No second model call, no second spend, no second audit entry.
       const fingerprint = holdFingerprint(hold);
       const existing = await load(holdId);
-      if (existing && isPending(existing) && !refresh && existing.fingerprint === fingerprint) return existing;
+      if (existing && isPending(existing) && !refresh && existing.fingerprint === fingerprint) return view(existing);
       if (existing && isPending(existing)) await recStore.settle(holdId, { decision: "superseded", by: null, comment: null, at: now() });
       const agentName = `hold-desk-${hold.stage}`;
       const taken = limiter.take(agentName);
@@ -143,7 +152,7 @@ export function createService({
         if (r.degraded) span.setError(r.degraded);   // the model path failed and the agent fell back to escalate
         return r;
       });
-      const rec = { ...out, holdId, at: now(), createdMs: nowMs(), fingerprint, decision: null };
+      const rec = { ...out, holdId, role: callerRole(), at: now(), createdMs: nowMs(), fingerprint, decision: null };
       await recStore.put(rec);
       m.recommended(hold.stage);
       log("recommended", { holdId, recommendation: out.recommendation });
