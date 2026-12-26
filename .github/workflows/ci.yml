@@ -72,7 +72,11 @@ jobs:
 
   charts:
     uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@main
+    permissions:
+      contents: read
+      packages: read
     with:
+      registry-login: true
       governance-ref: main
       # Not installed on kind yet: the image digest is stamped at release time.
       kind-install: false
