@@ -43,7 +43,7 @@ export function createServer(service, { switchGroup = "platform-security", defau
         const b = raw ? JSON.parse(raw) : {};
         return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
-      if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await service.listHolds() });
+      if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.listHolds()) });
       if (req.method === "GET" && parts[1] === "audit" && parts[2] === "export") {
         if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
         const may = authz ? authz.canExportAudit({ by: req.headers["x-forwarded-user"], groups: req.headers["x-forwarded-groups"] }) : { ok: true };
