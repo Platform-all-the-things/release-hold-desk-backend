@@ -34,6 +34,8 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (parts[0] !== "api") return send(404, { error: "not found" });
       if (parts[1] === "admin" && parts[2] === "killswitch") {
         if (req.method === "GET") return send(200, service.killSwitch.get());
+        // A change must come through the gateway, like approvals and audit export. Without this the headers below are forgeable.
+        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
         // Fail closed: only members of the switch group may change it (gateway sets both headers).
         const groups = String(req.headers["x-forwarded-groups"] || "").split(",").map((g) => g.trim());
         if (!req.headers["x-forwarded-user"]) return send(401, { error: "identity is required" });
