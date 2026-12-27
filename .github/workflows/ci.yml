@@ -71,13 +71,13 @@ jobs:
           docker logs candidate; exit 1
 
   charts:
-    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@main
+    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-ci.yml@7ea75558dd65033df3e470bb151c9920c6652750
     permissions:
       contents: read
       packages: read
     with:
       registry-login: true
-      governance-ref: main
+      governance-ref: 7ea75558dd65033df3e470bb151c9920c6652750
       # Not installed on kind yet: the image digest is stamped at release time.
       kind-install: false
       extra-check: scripts/guard-checks.sh
@@ -91,6 +91,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Platform-all-the-things/governance-org
+          ref: 7ea75558dd65033df3e470bb151c9920c6652750
           path: .governance
           persist-credentials: false
       - name: Forbidden terms, secret scan, licence

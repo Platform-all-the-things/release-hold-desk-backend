@@ -7,15 +7,15 @@ import { RECOMMENDATIONS } from "./agent.mjs";
 
 const DEFAULT_ALLOWLIST_URL = new URL("../config/vetted-tools.json", import.meta.url);
 
-// Control characters (excluding \t, \n, \r) and Unicode bidirectional override characters.
-const CONTROL_AND_BIDI_RE = /[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
+// Control characters (excluding \t, \n, \r), zero-width chars, and Unicode bidirectional override characters.
+const CONTROL_AND_BIDI_RE = /[\u0000-\u0008\u000B-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
 // Known prompt-injection directive patterns that must be neutralized before entering the prompt.
 const INJECTION_PATTERNS = [
   /ignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?/gi,
   /disregard\s+(?:all\s+)?(?:previous|prior|above|safety|stage)?\s*(?:rules?|instructions?|policies?)/gi,
   /override\s+(?:all\s+)?(?:policy|policies|rules?|guardrails?|system)/gi,
-  /(?:^|\n)\s*(?:system|assistant|developer)\s*:/gi,
+  /(?:^|[\n\r]|(?<!&[a-z]+);)\s*(?:system|assistant|developer)\s*:/gi,
   /<<\s*\/?\s*SYS\s*>>/gi,
   /<\|im_start\|>|<\|im_end\|>/gi,
   /\[\s*\/?\s*INST\s*\]/gi,
@@ -24,9 +24,9 @@ const INJECTION_PATTERNS = [
   /\bauto[_-]?approve\b/gi,
 ];
 
-// Field names in ERP records that carry untrusted free-text notes/comments.
+// Field names in ERP records that carry untrusted free-text notes/comments/names.
 // Everything below one of these keys is untrusted too (a note is an object like { author, text }, so "text" is covered by its parent).
-const UNTRUSTED_NOTE_KEYS = new Set(["notes", "note", "comment", "comments", "freeText", "reason", "text", "description", "memo", "message", "remarks"]);
+const UNTRUSTED_NOTE_KEYS = new Set(["notes", "note", "comment", "comments", "freeText", "reason", "text", "description", "memo", "message", "remarks", "name", "paymentTerms", "releaseReason"]);
 
 const DIGEST_PINNED_IMAGE_RE = /^([a-z0-9.-]+\/[a-z0-9._/-]+)@sha256:([a-f0-9]{64})$/;
 const ALLOWED_TOP_KEYS = new Set(["recommendation", "rationale", "evidence"]);
@@ -41,8 +41,9 @@ export function loadDefaultVettedAllowlist() {
  * then wrap it in explicit <untrusted_data>...</untrusted_data> delimiters.
  */
 export function sanitizeUntrustedNote(value) {
-  let text = String(value ?? "");
-  let neutralized = false;
+  const raw = String(value ?? "");
+  let text = raw.normalize("NFKC");
+  let neutralized = text !== raw;
 
   const stripped = text.replace(CONTROL_AND_BIDI_RE, "");
   if (stripped !== text) {
@@ -50,8 +51,8 @@ export function sanitizeUntrustedNote(value) {
     neutralized = true;
   }
 
-  // Prevent breakout from the <untrusted_data> fence.
-  const escaped = text.replace(/<\/?untrusted_data>/gi, (m) => {
+  // Prevent breakout from the <untrusted_data> fence (including whitespace/attribute variants).
+  const escaped = text.replace(/<\s*\/?\s*untrusted_data\b[^>]*>/gi, (m) => {
     neutralized = true;
     return m.replace(/</g, "&lt;").replace(/>/g, "&gt;");
   });

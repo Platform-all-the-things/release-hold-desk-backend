@@ -79,7 +79,10 @@ export function llmAgent({ mcp, llm, skills, rules = stubAgent(mcp) }) {
         const raw = await llm.complete(system, userPrompt);
         const out = validateRecommendation(validateStrictOutputSchema(parseModelJson(raw)));
         if (out.recommendation === "release" && floor.recommendation === "keep_hold") {
-          return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say keep hold. Escalated. Model said: ${out.rationale}`.slice(0, 2000) };
+          return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say keep hold. Escalated for human review.` };
+        }
+        if (out.recommendation === "release" && floor.recommendation === "escalate") {
+          return { ...out, recommendation: "escalate", rationale: `Model suggested release, but the stage rules say escalate. Escalated for human review.` };
         }
         return out;
       } catch (e) {

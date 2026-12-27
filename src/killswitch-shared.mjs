@@ -30,14 +30,17 @@ export function k8sConfigMapStore({ name, namespace, apiBase = "https://kubernet
   };
 }
 
-const valid = (s) => s && TIERS[s.tier] !== undefined;
+const valid = (s) => s && Number.isInteger(s.tier) && Object.hasOwn(TIERS, s.tier);
 
 export function createSharedKillSwitch({ store, initial = 0, pollMs = 2000, maxStaleMs = 10000, now = () => new Date().toISOString(), nowMs = () => Date.now() }) {
   const mk = (tier, extra = {}) => ({ tier, name: TIERS[tier], reason: null, by: null, at: now(), ...extra });
-  let state = mk(Number(initial) || 0);
-  let lastOk = nowMs();                       // grace period from start, then fail closed
+  const initNum = Number(initial);
+  let state = Number.isInteger(initNum) && Object.hasOwn(TIERS, initNum)
+    ? mk(initNum)
+    : mk(3, { reason: "invalid initial tier, failing closed", by: "system" });
+  let lastOk = 0;                             // fail closed until the first store read succeeds
   let timer = null;
-  const stale = () => nowMs() - lastOk > maxStaleMs;
+  const stale = () => lastOk === 0 || nowMs() - lastOk > maxStaleMs;
   const effective = () => stale() ? mk(3, { reason: "kill switch store unreachable, failing closed", by: "system" }) : state;
 
   async function refresh() {
@@ -56,7 +59,7 @@ export function createSharedKillSwitch({ store, initial = 0, pollMs = 2000, maxS
     stop() { if (timer) clearInterval(timer); timer = null; },
     get: () => ({ ...effective() }),
     async set(tier, { by, reason }) {
-      if (!TIERS[tier]) throw httpError(400, "tier must be 0, 1, 2 or 3");
+      if (!Number.isInteger(tier) || !Object.hasOwn(TIERS, tier)) throw httpError(400, "tier must be 0, 1, 2 or 3");
       if (!by) throw httpError(401, "identity is required");
       if (tier > 0 && !reason) throw httpError(400, "a reason is required to engage the kill switch");
       const next = { tier, name: TIERS[tier], reason: reason || null, by, at: now() };

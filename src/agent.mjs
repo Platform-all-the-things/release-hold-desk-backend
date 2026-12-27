@@ -38,11 +38,12 @@ export function validateRecommendation(r) {
   return { recommendation: r.recommendation, rationale: r.rationale, evidence };
 }
 
-export function httpAgent(baseUrl, fetchImpl = fetch) {
+export function httpAgent(baseUrl, fetchImpl = fetch, telemetry = createTelemetry({ env: {} })) {
   return {
     async recommend({ holdId, stage }) {
       const r = await fetchImpl(`${baseUrl}/v1/recommend`, {
-        method: "POST", headers: { "content-type": "application/json", ...correlationHeaders() },
+        method: "POST",
+        headers: { "content-type": "application/json", ...telemetry.traceHeaders(), ...callerHeaders(), ...correlationHeaders() },
         body: JSON.stringify({ holdId, stage }), signal: AbortSignal.timeout(60000),
       });
       if (!r.ok) throw new Error(`agent responded ${r.status}`);

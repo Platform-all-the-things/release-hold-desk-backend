@@ -21,57 +21,71 @@ export function createServer(service, { switchGroup = "platform-security", defau
     return correlationStore.run({ id }, () => handle(req, res));
   });
   async function handle(req, res) {
-    const send = (code, body, extra = {}) => { res.writeHead(code, { "content-type": "application/json", ...extra }); res.end(JSON.stringify(body)); };
+    const secHeaders = {
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'none'",
+    };
+    const send = (code, body, extra = {}) => { res.writeHead(code, { "content-type": "application/json", ...secHeaders, ...extra }); res.end(JSON.stringify(body)); };
+    const requireGateway = () => {
+      if (authz && !authz.fromGateway(req.headers)) {
+        send(401, { error: "request did not come through the gateway" });
+        return false;
+      }
+      return true;
+    };
     const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
     try {
       if (req.method === "GET" && parts[0] === "healthz") return send(200, { status: "ok" });
       if (req.method === "GET" && parts[0] === "metrics") {
-        res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4", ...secHeaders });
         service.syncKillSwitchMetric();
         // With the database down, skip the pending count: it would only wait for the connection timeout.
         if (await service.checkDatabase() !== false) await service.refreshPending().catch(() => {});   // other replicas may have changed what is pending
         return res.end(service.metrics.render());
       }
       if (parts[0] !== "api") return send(404, { error: "not found" });
-      if (parts[1] === "admin" && parts[2] === "killswitch") {
+      if (!requireGateway()) return;
+      if (parts[1] === "admin" && parts[2] === "killswitch" && parts.length === 3) {
         if (req.method === "GET") return send(200, service.killSwitch.get());
-        // A change must come through the gateway, like approvals and audit export. Without this the headers below are forgeable.
-        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
         // Fail closed: only members of the switch group may change it (gateway sets both headers).
         const groups = String(req.headers["x-forwarded-groups"] || "").split(",").map((g) => g.trim());
         if (!req.headers["x-forwarded-user"]) return send(401, { error: "identity is required" });
         if (!groups.includes(switchGroup)) return send(403, { error: `kill switch changes need the ${switchGroup} group` });
         if (req.method !== "PUT") return send(405, { error: "method not allowed" });
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 4096) return send(413, { error: "too large" }); }
+        if (raw && !String(req.headers["content-type"] || "").toLowerCase().includes("application/json")) return send(415, { error: "content-type must be application/json" });
         const b = raw ? JSON.parse(raw) : {};
         return send(200, await service.killSwitch.set(b.tier, { by: req.headers["x-forwarded-user"], reason: b.reason }));
       }
       if (req.method === "GET" && parts[1] === "holds" && parts.length === 2) return send(200, { items: await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.listHolds()) });
-      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "export") {
-        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
+      if (req.method === "GET" && parts[1] === "audit") {
         const may = authz ? authz.canExportAudit({ by: req.headers["x-forwarded-user"], groups: req.headers["x-forwarded-groups"] }) : { ok: true };
         if (!may.ok) { service.exportRefused({ by: req.headers["x-forwarded-user"] }); return send(may.status, { error: may.message }); }
-        const { chains, rows } = await service.exportAudit({ by: req.headers["x-forwarded-user"] });
-        // NDJSON: a manifest line (who, when, retention, per-chain verification), then one line per entry.
-        const manifest = { type: "manifest", exportedAt: new Date().toISOString(), exportedBy: req.headers["x-forwarded-user"] || null, retentionDays: retentionDays || null, chains, total: rows.length, ok: chains.every((c) => c.ok) };
-        res.writeHead(200, { "content-type": "application/x-ndjson" });
-        return res.end([manifest, ...rows.map((r) => ({ type: "entry", writer: r.writer, ...r.entry }))].map((l) => JSON.stringify(l)).join("\n") + "\n");
+        if (parts[2] === "export" && parts.length === 3) {
+          const { chains, rows } = await service.exportAudit({ by: req.headers["x-forwarded-user"] });
+          // NDJSON: a manifest line (who, when, retention, per-chain verification), then one line per entry.
+          const manifest = { type: "manifest", exportedAt: new Date().toISOString(), exportedBy: req.headers["x-forwarded-user"] || null, retentionDays: retentionDays || null, chains, total: rows.length, ok: chains.every((c) => c.ok) };
+          res.writeHead(200, { "content-type": "application/x-ndjson", ...secHeaders });
+          return res.end([manifest, ...rows.map((r) => ({ type: "entry", writer: r.writer, ...r.entry }))].map((l) => JSON.stringify(l)).join("\n") + "\n");
+        }
+        if (parts[2] === "stored" && parts.length === 3) return send(200, await service.verifyStoredAudit());
+        if (parts[2] === "verify" && parts.length === 3) return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
+        if (parts.length === 2) return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
       }
-      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "stored") return send(200, await service.verifyStoredAudit());
-      if (req.method === "GET" && parts[1] === "audit" && parts[2] === "verify") return send(200, service.verifyAudit(new URL(req.url, "http://x").searchParams.get("anchor") || undefined));
-      if (req.method === "GET" && parts[1] === "audit") return send(200, { items: service.audit(new URL(req.url, "http://x").searchParams.get("correlationId") || undefined) });
-      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend") return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2], { refresh: new URL(req.url, "http://x").searchParams.get("refresh") === "true" })));
-      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision") {
+      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "recommend" && parts.length === 4) return send(200, await callerStore.run({ role: roleFromGroups(req.headers["x-forwarded-groups"], defaultRole) }, () => service.recommend(parts[2], { refresh: new URL(req.url, "http://x").searchParams.get("refresh") === "true" })));
+      if (req.method === "POST" && parts[1] === "holds" && parts[3] === "decision" && parts.length === 4) {
         let raw = ""; for await (const c of req) { raw += c; if (raw.length > 16384) return send(413, { error: "too large" }); }
+        if (raw && !String(req.headers["content-type"] || "").toLowerCase().includes("application/json")) return send(415, { error: "content-type must be application/json" });
         const body = raw ? JSON.parse(raw) : {};
-        // Identity and groups come from headers the gateway sets after SSO. With GATEWAY_SHARED_SECRET set, a request that
-        // does not carry the gateway's secret is refused, so the headers cannot be forged by calling the pod directly.
-        if (authz && !authz.fromGateway(req.headers)) return send(401, { error: "request did not come through the gateway" });
         return send(200, await service.decide(parts[2], { ...body, by: req.headers["x-forwarded-user"], groups: req.headers["x-forwarded-groups"] }));
       }
       return send(404, { error: "not found" });
     } catch (e) {
-      return send(e.status || (e instanceof SyntaxError ? 400 : 502), { error: e.message }, e.retryAfterSeconds ? { "retry-after": String(e.retryAfterSeconds) } : undefined);
+      const code = e.status || (e instanceof SyntaxError ? 400 : 502);
+      const msg = code >= 500 && !e.status ? "upstream request failed" : e.message;
+      return send(code, { error: msg }, e.retryAfterSeconds ? { "retry-after": String(e.retryAfterSeconds) } : undefined);
     }
   }
 }
@@ -89,7 +103,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const priceIn = Number(env.LLM_PRICE_IN_PER_MTOK || 0), priceOut = Number(env.LLM_PRICE_OUT_PER_MTOK || 0);
   const onUsage = (u) => usageSink({ ...u, costUsd: (u.promptTokens * priceIn + u.completionTokens * priceOut) / 1e6 });
   let agent;
-  if (mode === "http") agent = httpAgent(env.AGENT_URL);
+  if (mode === "http") agent = httpAgent(env.AGENT_URL, fetch, telemetry);
   else if (mode === "llm") {
     // SKILL_PROMPTS_DIR holds <stage>.md and <stage>.json per stage, mounted from the skill registry.
     // A missing file or a checksum mismatch stops startup: the backend never runs an unverified skill.
@@ -103,6 +117,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     : createKillSwitch({ initial: env.KILL_SWITCH_TIER || 0 });
   const port = Number(env.PORT || 8080);
   const authz = authzFromEnv(env);
+  if (authz.mode === "enforce" && !env.GATEWAY_SHARED_SECRET) {
+    throw new Error("GATEWAY_SHARED_SECRET is required when AUTHZ_MODE=enforce");
+  }
   // AUDIT_DATABASE_URL = shared Postgres store (several replicas); AUDIT_FILE = one replica on a volume.
   const writer = `${env.POD_NAME || env.HOSTNAME || "local"}-${Date.now()}`;
   const auditStore = env.AUDIT_DATABASE_URL ? await pgAuditStoreFromUrl(env.AUDIT_DATABASE_URL, writer) : env.AUDIT_FILE ? fileAuditStore(env.AUDIT_FILE) : undefined;

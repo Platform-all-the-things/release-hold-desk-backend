@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Platform-all-the-things/release-erp-mock
+          ref: eb6a4c96754c6e1fc9d75628aff9b5f6ebccf7ff
           path: .erp-mock
           persist-credentials: false
       - name: Start the mock ERP
