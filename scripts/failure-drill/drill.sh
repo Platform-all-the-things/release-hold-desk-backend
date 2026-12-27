@@ -34,12 +34,14 @@ check "recommend H-2 answers 200" "$(code /api/holds/H-2/recommend)" 200
 echo "== Drill 1: database killed mid-approval"
 check "recommend H-1 before the failure" "$(code /api/holds/H-1/recommend)" 200
 pg_kill; S=$(date +%s)
+check "metrics say the database is down" "$(curl -s --max-time 8 $API/metrics | grep '^holddesk_database_up ')" "holddesk_database_up 0"
 check "approval while the database is down is refused (not 200)" "$([ "$(decide H-1 '{"decision":"approve","comment":"drill: customer paid"}')" != 200 ] && echo refused)" refused
 echo "  refusal took $(( $(date +%s) - S ))s"
 check "no ERP release happened while the database was down" "$(releases)" 0
 check "backend process is still alive" "$(kill -0 $BPID 2>/dev/null && echo alive)" alive
 check "healthz still answers" "$(curl -s -o /dev/null -w '%{http_code}' $API/healthz)" 200
 pg_up; sleep 1
+check "metrics say the database is back" "$(curl -s --max-time 8 $API/metrics | grep '^holddesk_database_up ')" "holddesk_database_up 1"
 check "approval works again after the database is back" "$(decide H-1 '{"decision":"approve","comment":"drill: customer paid"}')" 200
 check "exactly one ERP release" "$(releases)" 1
 check "stored audit chain verifies" "$(curl -s $API/api/audit/stored | node -pe 'const j=JSON.parse(require("fs").readFileSync(0)); JSON.stringify(j).includes("\"ok\":false")?"broken":"ok"')" ok

@@ -28,7 +28,8 @@ export function createServer(service, { switchGroup = "platform-security", defau
       if (req.method === "GET" && parts[0] === "metrics") {
         res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
         service.syncKillSwitchMetric();
-        await service.refreshPending().catch(() => {});   // other replicas may have changed what is pending
+        // With the database down, skip the pending count: it would only wait for the connection timeout.
+        if (await service.checkDatabase() !== false) await service.refreshPending().catch(() => {});   // other replicas may have changed what is pending
         return res.end(service.metrics.render());
       }
       if (parts[0] !== "api") return send(404, { error: "not found" });
