@@ -62,25 +62,33 @@ export function stubAgent(mcp) {
         mcp.call("get_customer_credit", { customerId: hold.customerId }),
         mcp.call("get_order", { orderId: hold.orderId }),
       ]);
-      const projected = cust.openExposure + order.total;
-      const evidence = [
-        { tool: "get_customer_credit", summary: `limit ${cust.creditLimit}, exposure ${cust.openExposure}, tier ${cust.riskTier}, overdue ${cust.overdueAmount}` },
-        { tool: "get_order", summary: `order total ${order.total} ${order.currency}` },
-      ];
-      let recommendation, rationale;
-      if (cust.overdueCount > 0 || cust.riskTier === "D") {
-        recommendation = "keep_hold";
-        rationale = `Customer has ${cust.overdueCount} overdue invoice(s) totalling ${cust.overdueAmount} (risk tier ${cust.riskTier}). Keep the hold until payment is received.`;
-      } else if (projected > cust.creditLimit) {
-        recommendation = "escalate";
-        rationale = `No overdue balance, but projected exposure ${projected} exceeds the credit limit ${cust.creditLimit}. A credit manager should decide.`;
-      } else {
-        recommendation = "release";
-        rationale = `No overdue balance and projected exposure ${projected} is within the credit limit ${cust.creditLimit}.`;
-      }
-      return { recommendation, rationale, evidence };
+      return creditRules(cust, order);
     },
   };
+}
+
+// Credit rule. The tool server drops fields the caller's role may not see, so a missing field must never read as "no problem":
+// without all the data the answer is escalate, never release.
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+export function creditRules(cust, order) {
+  const c = cust || {};
+  const o = order || {};
+  const evidence = [
+    { tool: "get_customer_credit", summary: `limit ${c.creditLimit}, exposure ${c.openExposure}, tier ${c.riskTier}, overdue ${c.overdueAmount}` },
+    { tool: "get_order", summary: `order total ${o.total} ${o.currency}` },
+  ];
+  const complete = finite(c.creditLimit) && finite(c.openExposure) && finite(c.overdueCount) && finite(o.total) && typeof c.riskTier === "string" && c.riskTier;
+  if (!complete) {
+    return { recommendation: "escalate", rationale: "Credit data is missing or withheld for this caller, so a credit manager must decide.", evidence: [{ tool: "get_customer_credit", summary: "credit fields missing or withheld" }] };
+  }
+  const projected = c.openExposure + o.total;
+  if (c.overdueCount > 0 || c.riskTier === "D") {
+    return { recommendation: "keep_hold", rationale: `Customer has ${c.overdueCount} overdue invoice(s) totalling ${c.overdueAmount} (risk tier ${c.riskTier}). Keep the hold until payment is received.`, evidence };
+  }
+  if (projected > c.creditLimit) {
+    return { recommendation: "escalate", rationale: `No overdue balance, but projected exposure ${projected} exceeds the credit limit ${c.creditLimit}. A credit manager should decide.`, evidence };
+  }
+  return { recommendation: "release", rationale: `No overdue balance and projected exposure ${projected} is within the credit limit ${c.creditLimit}.`, evidence };
 }
 
 // Pricing rule (mirrors skills/pricing in release-platform-registry).
