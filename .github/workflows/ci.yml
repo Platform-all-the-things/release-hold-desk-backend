@@ -66,7 +66,7 @@ jobs:
         run: docker build -t candidate:ci .
       - name: Smoke run
         run: |
-          docker run -d --name candidate -p 8080:8080 candidate:ci
+          docker run -d --name candidate -p 8080:8080 -e GATEWAY_SHARED_SECRET=ci-smoke-only-not-a-secret candidate:ci
           for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
           docker logs candidate; exit 1
 
