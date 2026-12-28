@@ -4,7 +4,16 @@
 // pool opens a new connection on the next query. The timeouts make a query against an unreachable database fail in seconds, not hang.
 export async function openPool(url, { max = 3, log = (m) => console.log(JSON.stringify(m)) } = {}) {
   const { default: pg } = await import("pg");
-  const pool = new pg.Pool({ connectionString: url, max, connectionTimeoutMillis: 3000, query_timeout: 8000, idleTimeoutMillis: 30000 });
+  let ssl;
+  try {
+    const u = new URL(url);
+    const localHost = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "::1";
+    const sslmode = (u.searchParams.get("sslmode") || "").toLowerCase();
+    if (!localHost && sslmode !== "disable") {
+      ssl = { rejectUnauthorized: true };
+    }
+  } catch { /* fall through to pg URL parsing */ }
+  const pool = new pg.Pool({ connectionString: url, ...(ssl ? { ssl } : {}), max, connectionTimeoutMillis: 3000, query_timeout: 8000, idleTimeoutMillis: 30000 });
   pool.on("error", (err) => log({ msg: "postgres pool error (connection dropped; will reconnect on next query)", error: err.message }));
   return pool;
 }

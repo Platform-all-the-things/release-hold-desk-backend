@@ -65,6 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Platform-all-the-things/release-hold-desk-deploy
+          ref: 597cde633d9339b49c039de9cca38a2723fb0e98
           path: deploy
           persist-credentials: false
       - name: Install cosign and syft (pinned, checksum verified)

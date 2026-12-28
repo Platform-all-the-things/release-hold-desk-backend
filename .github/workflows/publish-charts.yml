@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   publish:
-    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-publish.yml@main
+    uses: Platform-all-the-things/governance-org/.github/workflows/helm-chart-publish.yml@7ea75558dd65033df3e470bb151c9920c6652750
     permissions:
       contents: read
       packages: write

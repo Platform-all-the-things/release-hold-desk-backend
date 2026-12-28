@@ -1,0 +1,11 @@
+# Documented Trivy vulnerability ignore list for release-hold-desk-backend (capability 3.4 / S4.4).
+# Policy enforced by scripts/validate_trivyignore.py.
+vulnerabilities:
+  - id: CVE-2026-137199
+    paths:
+      - usr/local/lib/node_modules/npm/node_modules/cross-spawn/package.json
+    expired_at: 2027-03-20
+    statement: >-
+      cross-spawn 7.0.6 is bundled inside the pinned node:22-alpine base image's global npm CLI.
+      release-hold-desk-backend executes `node src/server.mjs` directly as the unprivileged `node` user and never
+      invokes npm or cross-spawn at runtime. Tracked for base image digest refresh within 90 days.

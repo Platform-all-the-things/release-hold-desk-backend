@@ -142,22 +142,28 @@ export function createService({
       const holds = lists.flatMap((l) => l.items);
       const recsFor = await Promise.all(holds.map((h) => load(h.id)));
       await refreshPending();
-      return holds.map((h, i) => ({ ...h, recommendation: view(recsFor[i]) }));
+      const hideNotes = rank(callerRole()) < rank("approver");
+      return holds.map((h, i) => ({
+        ...h,
+        ...(hideNotes && Array.isArray(h.notes) ? { notes: [] } : {}),
+        recommendation: view(recsFor[i]),
+      }));
     },
     async recommend(holdId, { refresh = false } = {}) {
       guard("recommend");
       const hold = await erp.get(`/v1/holds/${encodeURIComponent(holdId)}`);
       if (hold.status !== "open") throw httpError(409, "hold is not open");
       if (!stages.includes(hold.stage)) throw httpError(409, `stage ${hold.stage} is not enabled`);
-      // A repeat call (double click, retry) returns the recommendation that is already waiting, unless the hold changed since
-      // or the caller asks for a fresh one. No second model call, no second spend, no second audit entry.
+      // A repeat call (double click, retry) returns the recommendation that is already waiting, unless the hold changed since,
+      // the caller holds a higher clearance role than the cached entry, or the caller asks for a fresh one.
       const fingerprint = holdFingerprint(hold);
       const existing = await load(holdId);
-      if (existing && isPending(existing) && !refresh && existing.fingerprint === fingerprint) return view(existing);
+      const higherRole = existing && rank(callerRole()) > rank(existing.role || "");
+      if (existing && isPending(existing) && !refresh && !higherRole && existing.fingerprint === fingerprint) return view(existing);
       if (existing && isPending(existing)) await recStore.settle(holdId, { decision: "superseded", by: null, comment: null, at: now() });
       const agentName = `hold-desk-${hold.stage}`;
       const taken = limiter.take(agentName);
-      if (!taken.ok) { log("refused", { holdId, reason: "rate_limited", agent: agentName }); throw Object.assign(httpError(429, `rate limit reached for ${agentName}; retry in ${taken.retryAfterSeconds}s`), { retryAfterSeconds: taken.retryAfterSeconds }); }
+      if (!taken.ok) { log("refused", { holdId, reason: "rate_limited", agent: agentName }); await durable(); throw Object.assign(httpError(429, `rate limit reached for ${agentName}; retry in ${taken.retryAfterSeconds}s`), { retryAfterSeconds: taken.retryAfterSeconds }); }
       const { degraded: _degraded, ...out } = await telemetry.withSpan(`invoke_agent ${agentName}`, {
         attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agentName, "holddesk.stage": hold.stage },
       }, async (span) => {
@@ -171,27 +177,38 @@ export function createService({
       log("recommended", { holdId, recommendation: out.recommendation });
       await durable();
       await refreshPending();
-      await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/notes`, { author: "hold-desk-backend", text: `Recommendation: ${out.recommendation}. ${out.rationale}` }).catch(() => {});
+      const corr = currentCorrelationId() || "n/a";
+      await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/notes`, { author: "hold-desk-backend", text: `Recommendation: ${out.recommendation} (correlationId: ${corr})` }).catch(() => {});
       return rec;
     },
     async decide(holdId, { decision, by, comment, groups }) {
       guard(decision === "approve" ? "release" : "decide");
       if (!by) throw refuseRelease(decision, 401, "approver identity is required");
       const auth = authz.canApprove({ by, groups });
-      if (!auth.ok) { log("refused", { holdId, reason: "approver_not_authorized", by, decision }); throw refuseRelease(decision, auth.status, auth.message); }
+      if (!auth.ok) { log("refused", { holdId, reason: "approver_not_authorized", by, decision }); await durable(); throw refuseRelease(decision, auth.status, auth.message); }
       if (!["approve", "reject"].includes(decision)) throw httpError(400, "decision must be approve or reject");
       const rec = await load(holdId);
       if (!rec) throw refuseRelease(decision, 409, "no recommendation recorded for this hold; request one first");
       if (rec.decision) throw refuseRelease(decision, 409, rec.decision.decision === "expired" ? "recommendation expired; request a new one" : "hold already decided");
-      if (decision === "approve") {
-        if (rec.recommendation !== "release" && !comment) throw refuseRelease(decision, 400, "approving against the recommendation needs a comment", { breach: false });
-        log("release_requested", { holdId, by });
-        await durable();   // no release without a stored record of who asked for it
-        await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/release`, { releasedBy: by, reason: comment || rec.rationale });
+      if (decision === "approve" && rec.recommendation !== "release" && !comment) {
+        throw refuseRelease(decision, 400, "approving against the recommendation needs a comment", { breach: false });
       }
-      // The store settles it atomically: if another replica decided first, this one is refused and no second release is recorded.
+      if (decision === "approve") {
+        log("release_requested", { holdId, by });
+        await durable();   // no release without a stored record of who asked for it; leaves rec pending if DB is down
+      }
+      // Atomically settle/claim in recStore BEFORE mutating the ERP, so concurrent reject/expiry/supersede cannot race an ERP release.
       const settled = await recStore.settle(holdId, { decision, by, comment: comment || null, at: now() });
       if (!settled) throw refuseRelease(decision, 409, "hold already decided");
+      if (decision === "approve") {
+        try {
+          await erp.post(`/v1/holds/${encodeURIComponent(holdId)}/release`, { releasedBy: by, reason: comment || rec.rationale });
+        } catch (e) {
+          log("release_failed", { holdId, by, error: e.message });
+          await durable();
+          throw e;
+        }
+      }
       m.decided(decision === "approve" ? "approved" : "rejected", waitSeconds(rec), rec.recommendation);
       log("decided", { holdId, decision, by, agentRecommended: rec.recommendation });
       await durable();
@@ -201,5 +218,5 @@ export function createService({
   };
 }
 // What a recommendation depends on: the hold itself, not the notes (the service writes its own note back).
-const holdFingerprint = ({ orderId, customerId, stage, status }) => JSON.stringify({ orderId, customerId, stage, status });
+const holdFingerprint = ({ orderId, customerId, stage, status, reason, updatedAt }) => JSON.stringify({ orderId, customerId, stage, status, reason: reason ?? null, updatedAt: updatedAt ?? null });
 export const httpError = (status, message) => Object.assign(new Error(message), { status });

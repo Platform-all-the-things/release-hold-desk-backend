@@ -33,9 +33,9 @@ function fakePool() {
 }
 const make = (pool, writer, nowIso) => {
   const f = fakes(); const store = pgAuditStore({ pool, writer });
-  const authz = createAuthz({ mode: "enforce", auditGroup: "auditor" });
+  const authz = createAuthz({ mode: "enforce", auditGroup: "auditor", gatewaySecret: "gw-audit-secret" });
   const service = createService({ agent: stubAgent(f.mcp), erp: f.erp, authz, auditStore: store, now: nowIso ? () => nowIso : undefined });
-  return { ...f, store, service, authz };
+  return { ...f, store, service, authz, gw: { "x-gateway-secret": "gw-audit-secret" } };
 };
 const get = async (server, path, headers = {}) => {
   await new Promise((r) => server.listen(0, r));
@@ -46,7 +46,7 @@ const get = async (server, path, headers = {}) => {
 test("export returns a manifest and every entry of every replica, each chain verified", async () => {
   const pool = fakePool(); const a = make(pool, "pod-a-1"); const b = make(pool, "pod-b-1");
   await a.service.recommend("H-1"); await b.service.recommend("H-2");
-  const r = await get(createServer(a.service, { authz: a.authz, retentionDays: 365 }), "/api/audit/export", { "x-forwarded-user": "aud", "x-forwarded-groups": "auditor" });
+  const r = await get(createServer(a.service, { authz: a.authz, retentionDays: 365 }), "/api/audit/export", { ...a.gw, "x-forwarded-user": "aud", "x-forwarded-groups": "auditor" });
   assert.equal(r.status, 200);
   const lines = r.text.trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines[0].type, "manifest"); assert.equal(lines[0].retentionDays, 365); assert.equal(lines[0].ok, true);
@@ -58,14 +58,14 @@ test("a tampered row shows up as a failed chain in the manifest", async () => {
   const pool = fakePool(); const a = make(pool, "pod-a-1");
   await a.service.recommend("H-1");
   pool.rows[0].entry = pool.rows[0].entry.replace("H-1", "H-9");
-  const r = await get(createServer(a.service, { authz: a.authz }), "/api/audit/export", { "x-forwarded-user": "aud", "x-forwarded-groups": "auditor" });
+  const r = await get(createServer(a.service, { authz: a.authz }), "/api/audit/export", { ...a.gw, "x-forwarded-user": "aud", "x-forwarded-groups": "auditor" });
   assert.equal(JSON.parse(r.text.split("\n")[0]).ok, false);
 });
 test("negative: no identity -> 401, wrong group -> 403 and the refusal is audited", async () => {
   const pool = fakePool(); const a = make(pool, "pod-a-1");
   const srv = () => createServer(a.service, { authz: a.authz });
-  assert.equal((await get(srv(), "/api/audit/export")).status, 401);
-  assert.equal((await get(srv(), "/api/audit/export", { "x-forwarded-user": "kb", "x-forwarded-groups": "approver" })).status, 403);
+  assert.equal((await get(srv(), "/api/audit/export", a.gw)).status, 401);
+  assert.equal((await get(srv(), "/api/audit/export", { ...a.gw, "x-forwarded-user": "kb", "x-forwarded-groups": "approver" })).status, 403);
   assert.ok(a.service.audit().some((e) => e.event === "refused" && e.reason === "audit_export_not_authorized"));
 });
 test("retention deletes whole finished chains older than the limit and keeps the rest verifiable", async () => {

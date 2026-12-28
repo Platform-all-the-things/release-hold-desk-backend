@@ -15,8 +15,11 @@ export function createAuthz({ mode = "enforce", approverGroup = "approver", allo
   };
   return {
     mode,
-    // Is the request really from the gateway? Only checked when a secret is configured.
-    fromGateway: (headers) => !secret.length || sameSecret(headers["x-gateway-secret"]),
+    // Is the request really from the gateway? In enforce mode an empty secret fails closed.
+    fromGateway: (headers) => {
+      if (!secret.length) return mode !== "enforce";
+      return sameSecret(headers["x-gateway-secret"]);
+    },
     // May this caller approve? -> { ok } or { ok: false, status, message }
     canApprove({ by, groups }) {
       if (mode === "off") return by ? { ok: true } : { ok: false, status: 401, message: "approver identity is required" };

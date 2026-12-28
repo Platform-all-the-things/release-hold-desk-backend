@@ -44,6 +44,7 @@ async function serve(service) {
 test("engaging the switch on one replica stops the other replica within a poll interval", async () => {
   const api = await fakeK8s(); const a = replica(api), b = replica(api);
   try {
+    await Promise.all([a.ks.refresh(), b.ks.refresh()]);
     const sa = await serve(a.service), sb = await serve(b.service);
     assert.equal((await sb.call("POST", "/api/holds/H-1/recommend")).status, 200);
     const r = await sa.call("PUT", "/api/admin/killswitch", { tier: 2, reason: "drill" }, admin);
@@ -59,6 +60,7 @@ test("engaging the switch on one replica stops the other replica within a poll i
 test("release is refused on every replica at tier 1, and lifting it on one lifts it everywhere", async () => {
   const api = await fakeK8s(); const a = replica(api), b = replica(api);
   try {
+    await Promise.all([a.ks.refresh(), b.ks.refresh()]);
     await a.service.recommend("H-1");
     await a.service.killSwitch.set(1, { by: "sec", reason: "drill" });
     await sleep(100);

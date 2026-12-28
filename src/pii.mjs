@@ -21,6 +21,18 @@ const RULES = [
     // Matches international (+CC ...) and North American/local grouped phone numbers without matching ISO dates.
     pattern: /(?<!\w)(?:\+\d{1,3}[\s.-]?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}[\s.-]?\d{3,4}(?:[\s.-]?\d{3,4})?|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)(?!\w)/g,
   },
+  {
+    type: "nric",
+    placeholder: "[REDACTED:NRIC]",
+    // Matches Malaysia MyKad / NRIC format (YYMMDD-SS-NNNN).
+    pattern: /\b\d{6}-\d{2}-\d{4}\b/g,
+  },
+  {
+    type: "secret",
+    placeholder: "[REDACTED:SECRET]",
+    // Matches API keys, bearer tokens, GitHub tokens, JWTs, and credential-bearing DB URLs.
+    pattern: /\bsk-[A-Za-z0-9_-]{16,}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}|\bpostgres(?:ql)?:\/\/[^:@\s]+:[^@\s]+@|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  },
 ];
 
 export function redactText(input) {
